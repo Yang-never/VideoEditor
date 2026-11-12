@@ -8,3 +8,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "VideoPreview"
 include(":app")
+include(":audiopreview")
