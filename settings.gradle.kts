@@ -1,4 +1,4 @@
-// 单模块工程：只有 :app
+// 音画同步版：只保留 :audiopreview
 pluginManagement {
     repositories { google(); mavenCentral(); gradlePluginPortal() }
 }
@@ -7,5 +7,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "VideoPreview"
-include(":app")
 include(":audiopreview")

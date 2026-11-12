@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- 基于 AppCompat（AppCompatActivity 要求），无 ActionBar，界面全部自绘 -->
-    <style name="Theme.VideoPreview" parent="Theme.AppCompat.Light.NoActionBar">
-        <item name="android:windowBackground">@color/preview_background</item>
-        <item name="android:statusBarColor">#FF000000</item>
-        <item name="android:navigationBarColor">#FF000000</item>
-    </style>
-</resources>
