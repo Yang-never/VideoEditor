@@ -357,15 +357,18 @@ class VideoDecoder(
                             ) {
                                 if (isLooping) {
                                     if (playbackClock != null) {
-                                        // 音频是主时钟：等音频先回到 0，视频再 seek
-                                        val generation = playbackClock.generation()
-                                        val deadlineNanos =
-                                            System.nanoTime() + 2_000_000_000L
-                                        while (isRunning &&
-                                            playbackClock.generation() == generation &&
-                                            System.nanoTime() < deadlineNanos
-                                        ) {
-                                            Thread.sleep(10L)
+                                        // 音频是主时钟：如果音频还没回 0，等它先循环；
+                                        // 如果音频已经循环过（generation 已变），直接 seek，避免多等一轮
+                                        val currentGeneration = playbackClock.generation()
+                                        if (currentGeneration == lastClockGeneration) {
+                                            val deadlineNanos =
+                                                System.nanoTime() + 2_000_000_000L
+                                            while (isRunning &&
+                                                playbackClock.generation() == currentGeneration &&
+                                                System.nanoTime() < deadlineNanos
+                                            ) {
+                                                Thread.sleep(10L)
+                                            }
                                         }
                                         lastClockGeneration = playbackClock.generation()
                                     }
