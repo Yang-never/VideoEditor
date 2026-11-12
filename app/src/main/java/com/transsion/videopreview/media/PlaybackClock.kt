@@ -1,4 +1,4 @@
-package com.transsion.audiopreview.media
+package com.transsion.videopreview.media
 
 /**
  * 视频同步用的时钟。

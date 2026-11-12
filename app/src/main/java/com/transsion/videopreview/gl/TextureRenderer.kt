@@ -1,4 +1,4 @@
-package com.transsion.audiopreview.gl
+package com.transsion.videopreview.gl
 
 import android.graphics.SurfaceTexture
 import android.opengl.EGLSurface

@@ -1,4 +1,4 @@
-package com.transsion.audiopreview.media
+package com.transsion.videopreview.media
 
 /** 音频轨的静态信息，用于界面显示。 */
 data class AudioInfo(

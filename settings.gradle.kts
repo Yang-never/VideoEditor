@@ -1,4 +1,4 @@
-// 音画同步版：只保留 :audiopreview
+// 每个功能分支都只有 :app，功能代码全部放在 app 模块里
 pluginManagement {
     repositories { google(); mavenCentral(); gradlePluginPortal() }
 }
@@ -7,4 +7,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "VideoPreview"
-include(":audiopreview")
+include(":app")

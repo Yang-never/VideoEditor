@@ -4,15 +4,15 @@ plugins {
 }
 
 android {
-    namespace = "com.transsion.audiopreview"
+    namespace = "com.transsion.videopreview"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.transsion.audiopreview"
+        applicationId = "com.transsion.videopreview"
         minSdk = 24
         targetSdk = 34
         versionCode = 1
-        versionName = "1.0-audio"
+        versionName = "1.1-audio"
     }
 
     buildTypes {

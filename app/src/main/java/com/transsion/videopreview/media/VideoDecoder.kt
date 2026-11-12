@@ -1,4 +1,4 @@
-package com.transsion.audiopreview.media
+package com.transsion.videopreview.media
 
 import android.content.Context
 import android.content.res.AssetFileDescriptor

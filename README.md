@@ -1,7 +1,8 @@
 # VideoPreview（音画同步版）
 
 > 分支：`video+audio+preview`  
-> 模块：只有 `audiopreview`；原来的无声 `app` 模块只在 `videopreview` 分支保留。
+> 模块：只有 `app`；音画同步代码全部在 `app/src/main` 下。  
+> 每个功能分支都只改 `app`，不新增模块。
 
 一个用底层链路实现的有声视频预览 Demo：
 
@@ -40,14 +41,14 @@ Surface ② → SurfaceFlinger             扬声器
 
 ```
 VideoPreview
-├── settings.gradle.kts          # 只有 :audiopreview
+├── settings.gradle.kts          # 只有 :app
 ├── build.gradle.kts
 ├── gradle.properties
-└── audiopreview
-    ├── build.gradle.kts         # applicationId com.transsion.audiopreview
+└── app
+    ├── build.gradle.kts         # applicationId com.transsion.videopreview
     └── src/main
         ├── AndroidManifest.xml
-        ├── java/com/transsion/audiopreview
+        ├── java/com/transsion/videopreview
         │   ├── MainActivity.kt
         │   ├── PreviewActivity.kt
         │   ├── PreviewPipeline.kt
@@ -69,20 +70,20 @@ VideoPreview
 
 ```powershell
 cd E:\VideoPreview
-& "C:\Users\yang.guo\.gradle\wrapper\dists\gradle-8.2-bin\bbg7u40eoinfdyxsxr3z4i7ta\gradle-8.2\bin\gradle.bat" :audiopreview:assembleDebug --no-daemon --console=plain
+& "C:\Users\yang.guo\.gradle\wrapper\dists\gradle-8.2-bin\bbg7u40eoinfdyxsxr3z4i7ta\gradle-8.2\bin\gradle.bat" :app:assembleDebug --no-daemon --console=plain
 ```
 
 产物：
 
 ```
-audiopreview\build\outputs\apk\debug\audiopreview-debug.apk
+app\build\outputs\apk\debug\app-debug.apk
 ```
 
 安装：
 
 ```powershell
 & "C:\Program Files\ADB\adb.exe" install -r -t `
-  audiopreview\build\outputs\apk\debug\audiopreview-debug.apk
+  app\build\outputs\apk\debug\app-debug.apk
 ```
 
 ## 线程

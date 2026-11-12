@@ -1,4 +1,4 @@
-package com.transsion.audiopreview
+package com.transsion.videopreview
 
 import android.net.Uri
 import android.os.Bundle
@@ -9,8 +9,8 @@ import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import com.transsion.audiopreview.media.AudioInfo
-import com.transsion.audiopreview.media.VideoInfo
+import com.transsion.videopreview.media.AudioInfo
+import com.transsion.videopreview.media.VideoInfo
 import java.util.Locale
 
 /**
