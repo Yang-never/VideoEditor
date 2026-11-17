@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.MotionEvent
@@ -13,6 +14,7 @@ import androidx.core.content.ContextCompat
 import com.transsion.videopreview.R
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * 视频缩略图轨道。
@@ -61,6 +63,7 @@ class ThumbnailTrackView @JvmOverloads constructor(
         style = Paint.Style.FILL
     }
     private val thumbnailRect = RectF()
+    private val sourceRect = Rect()
 
     init {
         isClickable = true
@@ -136,6 +139,9 @@ class ThumbnailTrackView @JvmOverloads constructor(
             return
         }
 
+        // 每个格子是正方形：边长取槽宽和轨道高度的较小值。
+        val cellSize = min(slotWidth, height.toFloat())
+        val cellTop = (height - cellSize) / 2f
         var left = 0f
         for (bitmap in thumbnails) {
             if (bitmap.isRecycled) {
@@ -143,17 +149,20 @@ class ThumbnailTrackView @JvmOverloads constructor(
                 continue
             }
 
-            val bitmapAspect = bitmap.width.toFloat() / bitmap.height.toFloat()
-            var drawWidth = slotWidth
-            var drawHeight = drawWidth / bitmapAspect
-            if (drawHeight > height) {
-                drawHeight = height.toFloat()
-                drawWidth = drawHeight * bitmapAspect
-            }
-            val drawLeft = left + (slotWidth - drawWidth) / 2f
-            val drawTop = (height - drawHeight) / 2f
-            thumbnailRect.set(drawLeft, drawTop, drawLeft + drawWidth, drawTop + drawHeight)
-            canvas.drawBitmap(bitmap, null, thumbnailRect, bitmapPaint)
+            // centerCrop：从源图中心取正方形，再画到正方形格子里。
+            val sourceSize = min(bitmap.width, bitmap.height)
+            val sourceLeft = (bitmap.width - sourceSize) / 2
+            val sourceTop = (bitmap.height - sourceSize) / 2
+            sourceRect.set(
+                sourceLeft,
+                sourceTop,
+                sourceLeft + sourceSize,
+                sourceTop + sourceSize
+            )
+
+            val cellLeft = left + (slotWidth - cellSize) / 2f
+            thumbnailRect.set(cellLeft, cellTop, cellLeft + cellSize, cellTop + cellSize)
+            canvas.drawBitmap(bitmap, sourceRect, thumbnailRect, bitmapPaint)
             left += slotWidth + gapPx
         }
     }

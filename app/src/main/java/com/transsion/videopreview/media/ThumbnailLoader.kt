@@ -72,10 +72,23 @@ class ThumbnailLoader(
         val count = countByDuration.coerceIn(minCount, maxCountByWidth)
 
         val slotWidth = (trackWidth - gapPx * (count - 1)).toFloat() / count
-        val thumbWidth = slotWidth.roundToInt().coerceAtLeast(1)
-        val thumbHeight = (slotWidth / contentAspect)
-            .roundToInt()
-            .coerceIn(1, trackHeight)
+        // 所有缩略图统一成正方形：边长取槽宽和轨道高度的较小值。
+        val squareSize = min(
+            slotWidth.roundToInt().coerceAtLeast(1),
+            trackHeight
+        )
+
+        // 先按视频比例取一张“能盖住正方形”的图，再 centerCrop 成正方形，
+        // 避免 getScaledFrameAtTime 直接压成正方形导致画面拉伸。
+        val coverWidth: Int
+        val coverHeight: Int
+        if (contentAspect >= 1f) {
+            coverHeight = squareSize
+            coverWidth = (squareSize * contentAspect).roundToInt().coerceAtLeast(squareSize)
+        } else {
+            coverWidth = squareSize
+            coverHeight = (squareSize / contentAspect).roundToInt().coerceAtLeast(squareSize)
+        }
 
         val currentRequest = ++requestId
         executor.execute {
@@ -90,7 +103,13 @@ class ThumbnailLoader(
                     val timeUs = (durationUs * (index + 0.5) / count)
                         .toLong()
                         .coerceIn(0L, (durationUs - 1L).coerceAtLeast(0L))
-                    val bitmap = extractFrame(retriever, timeUs, thumbWidth, thumbHeight)
+                    val bitmap = extractFrame(
+                        retriever,
+                        timeUs,
+                        coverWidth,
+                        coverHeight,
+                        squareSize
+                    )
                     if (bitmap != null) {
                         bitmaps.add(bitmap)
                     }
@@ -123,9 +142,10 @@ class ThumbnailLoader(
         timeUs: Long,
         width: Int,
         height: Int,
+        squareSize: Int,
     ): Bitmap? {
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            val cover = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 retriever.getScaledFrameAtTime(
                     timeUs,
                     MediaMetadataRetriever.OPTION_CLOSEST,
@@ -147,9 +167,35 @@ class ThumbnailLoader(
                     }
                 }
             }
+            cover?.let { centerCropToSquare(it, squareSize) }
         } catch (exception: Throwable) {
             Log.w(TAG, "取缩略图失败：timeUs=$timeUs", exception)
             null
         }
+    }
+
+    private fun centerCropToSquare(bitmap: Bitmap, size: Int): Bitmap {
+        var source = bitmap
+        if (source.width < size || source.height < size) {
+            val scale = max(
+                size.toFloat() / source.width.toFloat(),
+                size.toFloat() / source.height.toFloat()
+            )
+            val scaledWidth = ceil(source.width * scale).toInt().coerceAtLeast(size)
+            val scaledHeight = ceil(source.height * scale).toInt().coerceAtLeast(size)
+            val scaled = Bitmap.createScaledBitmap(source, scaledWidth, scaledHeight, true)
+            if (scaled !== source && !source.isRecycled) {
+                source.recycle()
+            }
+            source = scaled
+        }
+
+        val left = (source.width - size) / 2
+        val top = (source.height - size) / 2
+        val cropped = Bitmap.createBitmap(source, left, top, size, size)
+        if (cropped !== source && !source.isRecycled) {
+            source.recycle()
+        }
+        return cropped
     }
 }
