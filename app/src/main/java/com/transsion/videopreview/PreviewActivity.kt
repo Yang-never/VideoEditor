@@ -2,6 +2,7 @@ package com.transsion.videopreview
 
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.SurfaceView
 import android.view.WindowManager
@@ -10,7 +11,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.transsion.videopreview.media.AudioInfo
+import com.transsion.videopreview.media.ThumbnailLoader
 import com.transsion.videopreview.media.VideoInfo
+import com.transsion.videopreview.ui.ThumbnailTrackView
 import java.util.Locale
 
 /**
@@ -38,11 +41,14 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     private lateinit var errorText: TextView
     private lateinit var playPauseButton: Button
     private lateinit var loopButton: Button
+    private lateinit var thumbnailTrack: ThumbnailTrackView
+    private var thumbnailLoader: ThumbnailLoader? = null
 
     private var previewPipeline: PreviewPipeline? = null
     private var videoInfo: VideoInfo? = null
     private var audioInfo: AudioInfo? = null
     private var displayName: String = ""
+    private var lastSeekAtMs = 0L
 
     /** 用户希望播放还是暂停；退后台时不会改变它 */
     private var isPlaying = true
@@ -67,10 +73,13 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
         bindViews()
         setupButtons()
 
+        val videoUri = Uri.parse(uriString)
+        thumbnailLoader = ThumbnailLoader(this, videoUri)
+
         val pipeline = PreviewPipeline(this, surfaceView.holder)
         pipeline.listener = this
         previewPipeline = pipeline
-        pipeline.start(Uri.parse(uriString))
+        pipeline.start(videoUri)
     }
 
     private fun bindViews() {
@@ -79,6 +88,10 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
         errorText = findViewById(R.id.errorText)
         playPauseButton = findViewById(R.id.playPauseButton)
         loopButton = findViewById(R.id.loopButton)
+        thumbnailTrack = findViewById(R.id.thumbnailTrack)
+        thumbnailTrack.setOnSeekListener { progress, isFinal ->
+            onSeekRequested(progress, isFinal)
+        }
 
         errorText.visibility = android.view.View.GONE
         infoText.text = getString(R.string.preview_preparing)
@@ -117,6 +130,80 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
         updateLoopButton()
     }
 
+    /**
+     * 拖动游标：
+     * 1. 正在播放就先暂停；
+     * 2. 再 seek；
+     * 3. 播放中拖动会节流，松手时一定执行最后一次 seek。
+     */
+    private fun onSeekRequested(progress: Float, isFinal: Boolean) {
+        val info = videoInfo ?: return
+        val pipeline = previewPipeline ?: return
+        val safeProgress = progress.coerceIn(0f, 1f)
+        val targetUs = (info.durationUs * safeProgress).toLong()
+
+        if (hasEnded) {
+            // 已经停在结尾时，先重新拉起管线，再暂停到目标帧
+            pipeline.restart()
+            pipeline.pause()
+            hasEnded = false
+            isPlaying = false
+            updatePlayPauseButton()
+        }
+
+        if (isPlaying) {
+            isPlaying = false
+            pipeline.pause()
+            updatePlayPauseButton()
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        if (isFinal || now - lastSeekAtMs >= 80L) {
+            lastSeekAtMs = now
+            pipeline.seekTo(targetUs)
+        }
+        if (isFinal) {
+            thumbnailTrack.setProgress(safeProgress)
+        }
+    }
+
+    private fun loadThumbnails() {
+        val info = videoInfo ?: return
+        val loader = thumbnailLoader ?: return
+        if (info.durationUs <= 0L) {
+            return
+        }
+
+        val trackWidth = thumbnailTrack.width
+        val trackHeight = thumbnailTrack.height
+        if (trackWidth <= 0 || trackHeight <= 0) {
+            thumbnailTrack.post { loadThumbnails() }
+            return
+        }
+
+        val gapPx = resources.getDimensionPixelSize(R.dimen.thumbnail_gap)
+        loader.load(
+            durationUs = info.durationUs,
+            contentWidth = info.displayWidth,
+            contentHeight = info.displayHeight,
+            trackWidth = trackWidth,
+            trackHeight = trackHeight,
+            gapPx = gapPx,
+        ) { bitmaps ->
+            runOnUiThread {
+                if (isFinishing || isDestroyed) {
+                    bitmaps.forEach { bitmap ->
+                        if (!bitmap.isRecycled) {
+                            bitmap.recycle()
+                        }
+                    }
+                } else {
+                    thumbnailTrack.setThumbnails(bitmaps)
+                }
+            }
+        }
+    }
+
     private fun updatePlayPauseButton() {
         playPauseButton.setText(
             when {
@@ -150,6 +237,9 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
 
     override fun onDestroy() {
         Log.i(TAG, "onDestroy")
+        thumbnailLoader?.release()
+        thumbnailLoader = null
+        thumbnailTrack.release()
         previewPipeline?.release()
         previewPipeline = null
         super.onDestroy()
@@ -160,7 +250,11 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     override fun onVideoInfo(info: VideoInfo) {
         runOnUiThread {
             videoInfo = info
+            thumbnailTrack.setDurationUs(info.durationUs)
+            thumbnailTrack.setThumbnails(emptyList())
+            thumbnailTrack.setProgress(0f)
             renderInfoText()
+            thumbnailTrack.post { loadThumbnails() }
         }
     }
 
@@ -183,6 +277,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
             Log.i(TAG, "播放结束")
             hasEnded = true
             isPlaying = false
+            thumbnailTrack.setProgress(1f)
             updatePlayPauseButton()
         }
     }

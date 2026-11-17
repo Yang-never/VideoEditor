@@ -5,4 +5,8 @@
     <color name="info_bar_background">#B3000000</color>
     <color name="info_bar_text">#FFFFFFFF</color>
     <color name="error_text">#FFFF6B6B</color>
+    <color name="track_background">#CC111111</color>
+    <color name="track_placeholder">#33FFFFFF</color>
+    <color name="track_cursor">#FFFF5252</color>
+    <color name="track_text">#AAFFFFFF</color>
 </resources>

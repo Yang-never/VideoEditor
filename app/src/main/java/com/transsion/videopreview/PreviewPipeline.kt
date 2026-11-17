@@ -96,7 +96,13 @@ class PreviewPipeline(
     }
 
     fun seekTo(positionUs: Long) {
-        videoDecoder?.seekTo(positionUs)
+        val audio = audioPlayer
+        if (audio != null) {
+            // 音频是主时钟：先让音频 seek，视频在解码线程跟随 generation 到同一目标
+            audio.seekTo(positionUs)
+        } else {
+            videoDecoder?.seekTo(positionUs)
+        }
     }
 
     /** 非循环模式播放结束后，从 0 秒重新开始。 */

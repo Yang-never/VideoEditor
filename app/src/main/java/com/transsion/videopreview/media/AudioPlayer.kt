@@ -60,6 +60,14 @@ class AudioPlayer(
     @Volatile
     private var isEnded = false
 
+    /** 外部请求的 seek 位置；-1 表示没有请求 */
+    @Volatile
+    private var pendingSeekUs = -1L
+
+    /** 最近一次 seek/循环的目标位置，视频用它对时钟 */
+    @Volatile
+    private var clockSeekTargetUs = 0L
+
     @Volatile
     var isLooping: Boolean = true
 
@@ -177,6 +185,7 @@ class AudioPlayer(
         isReady = true
         basePtsUs = 0L
         hasBasePts = false
+        clockSeekTargetUs = 0L
         audioThread = Thread({ audioLoop() }, "AudioDecoder").also { thread ->
             thread.start()
         }
@@ -225,6 +234,12 @@ class AudioPlayer(
         Log.i(TAG, "音频恢复")
     }
 
+    /** 请求 seek；实际执行在音频线程，保证 AudioTrack/codec 不跨线程操作。 */
+    fun seekTo(positionUs: Long) {
+        pendingSeekUs = positionUs.coerceAtLeast(0L)
+        Log.i(TAG, "音频请求 seek 到 ${positionUs}us")
+    }
+
     // ------------------------------------------------------------ 音频循环
 
     private fun audioLoop() {
@@ -241,6 +256,14 @@ class AudioPlayer(
 
         try {
             while (isRunning) {
+                val seekTarget = pendingSeekUs
+                if (seekTarget >= 0L) {
+                    pendingSeekUs = -1L
+                    seekToInternal(codec, extractor, track, seekTarget)
+                    inputEnded = false
+                    continue
+                }
+
                 if (isPaused) {
                     Thread.sleep(10L)
                     continue
@@ -361,6 +384,32 @@ class AudioPlayer(
         }
     }
 
+    private fun seekToInternal(
+        codec: MediaCodec,
+        extractor: MediaExtractor,
+        track: AudioTrack,
+        positionUs: Long,
+    ) {
+        val targetUs = positionUs.coerceAtLeast(0L)
+        runCatching { track.pause() }
+        runCatching { track.flush() }
+
+        extractor.seekTo(targetUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        codec.flush()
+
+        basePtsUs = targetUs
+        hasBasePts = true
+        clockSeekTargetUs = targetUs
+        clockGeneration += 1
+        isEnded = false
+        isReady = true
+
+        if (!isPaused) {
+            track.play()
+        }
+        Log.i(TAG, "音频 seek 完成：${targetUs}us")
+    }
+
     private fun resetToStart(
         codec: MediaCodec,
         extractor: MediaExtractor,
@@ -372,6 +421,7 @@ class AudioPlayer(
         codec.flush()
         basePtsUs = 0L
         hasBasePts = false
+        clockSeekTargetUs = 0L
         clockGeneration += 1
         isEnded = false
         isReady = true
@@ -392,6 +442,10 @@ class AudioPlayer(
 
     override fun isClockReady(): Boolean {
         return isReady && audioTrack?.playState == AudioTrack.PLAYSTATE_PLAYING
+    }
+
+    override fun seekTargetUs(): Long {
+        return clockSeekTargetUs
     }
 
     // ------------------------------------------------------------ 创建 AudioTrack

@@ -1,0 +1,201 @@
+package com.transsion.videopreview.ui
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.View
+import androidx.core.content.ContextCompat
+import com.transsion.videopreview.R
+import kotlin.math.max
+
+/**
+ * 视频缩略图轨道。
+ *
+ * 只负责：
+ * - 画一排等宽缩略图；
+ * - 画一个游标；
+ * - 把触摸位置换算成 0..1 的进度，回调给 Activity。
+ *
+ * 不负责解码、不负责 seek，保持 View 纯粹。
+ */
+class ThumbnailTrackView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0,
+) : View(context, attrs, defStyleAttr) {
+
+    private var thumbnails: List<Bitmap> = emptyList()
+    private var durationUs: Long = 0L
+    private var progress: Float = 0f
+    private var onSeekListener: ((progress: Float, isFinal: Boolean) -> Unit)? = null
+
+    private val gapPx = resources.getDimensionPixelSize(R.dimen.thumbnail_gap)
+    private val cursorWidthPx = resources.getDimensionPixelSize(R.dimen.thumbnail_cursor_width)
+    private val cursorRadiusPx = resources.getDimensionPixelSize(R.dimen.thumbnail_cursor_radius)
+
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(context, R.color.track_cursor)
+        style = Paint.Style.FILL
+    }
+    private val placeholderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(context, R.color.track_placeholder)
+        style = Paint.Style.FILL
+    }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(context, R.color.track_text)
+        textSize = 12f * resources.displayMetrics.scaledDensity
+        textAlign = Paint.Align.CENTER
+    }
+    private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = ContextCompat.getColor(context, R.color.track_background)
+        style = Paint.Style.FILL
+    }
+    private val thumbnailRect = RectF()
+
+    init {
+        isClickable = true
+        isFocusable = true
+    }
+
+    fun setOnSeekListener(listener: ((Float, Boolean) -> Unit)?) {
+        onSeekListener = listener
+    }
+
+    fun setDurationUs(durationUs: Long) {
+        this.durationUs = durationUs.coerceAtLeast(0L)
+    }
+
+    fun setProgress(value: Float) {
+        progress = value.coerceIn(0f, 1f)
+        invalidate()
+    }
+
+    fun getProgress(): Float = progress
+
+    fun setThumbnails(newThumbnails: List<Bitmap>) {
+        val oldThumbnails = thumbnails
+        thumbnails = newThumbnails
+        oldThumbnails.forEach { old ->
+            if (old !in newThumbnails && !old.isRecycled) {
+                old.recycle()
+            }
+        }
+        invalidate()
+    }
+
+    /** 页面销毁时回收缩略图，避免 Bitmap 泄漏。 */
+    fun release() {
+        thumbnails.forEach { bitmap ->
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+        }
+        thumbnails = emptyList()
+        onSeekListener = null
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
+
+        if (width <= 0 || height <= 0) {
+            return
+        }
+
+        drawThumbnails(canvas)
+        drawCursor(canvas)
+    }
+
+    private fun drawThumbnails(canvas: Canvas) {
+        if (thumbnails.isEmpty()) {
+            if (durationUs > 0L) {
+                canvas.drawText(
+                    context.getString(R.string.thumbnail_loading),
+                    width / 2f,
+                    height / 2f - (textPaint.ascent() + textPaint.descent()) / 2f,
+                    textPaint
+                )
+            }
+            return
+        }
+
+        val count = thumbnails.size
+        val totalGap = gapPx * (count - 1)
+        val slotWidth = (width - totalGap).toFloat() / count
+        if (slotWidth <= 0f) {
+            return
+        }
+
+        var left = 0f
+        for (bitmap in thumbnails) {
+            if (bitmap.isRecycled) {
+                left += slotWidth + gapPx
+                continue
+            }
+
+            val bitmapAspect = bitmap.width.toFloat() / bitmap.height.toFloat()
+            var drawWidth = slotWidth
+            var drawHeight = drawWidth / bitmapAspect
+            if (drawHeight > height) {
+                drawHeight = height.toFloat()
+                drawWidth = drawHeight * bitmapAspect
+            }
+            val drawLeft = left + (slotWidth - drawWidth) / 2f
+            val drawTop = (height - drawHeight) / 2f
+            thumbnailRect.set(drawLeft, drawTop, drawLeft + drawWidth, drawTop + drawHeight)
+            canvas.drawBitmap(bitmap, null, thumbnailRect, bitmapPaint)
+            left += slotWidth + gapPx
+        }
+    }
+
+    private fun drawCursor(canvas: Canvas) {
+        val x = progress * width
+        val halfWidth = max(cursorWidthPx / 2f, 1f)
+        canvas.drawRect(x - halfWidth, 0f, x + halfWidth, height.toFloat(), cursorPaint)
+        canvas.drawCircle(x, cursorRadiusPx.toFloat(), cursorRadiusPx.toFloat(), cursorPaint)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!isEnabled) {
+            return false
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN,
+            MotionEvent.ACTION_MOVE,
+            -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                updateProgressFromX(event.x)
+                onSeekListener?.invoke(progress, false)
+                return true
+            }
+
+            MotionEvent.ACTION_UP -> {
+                updateProgressFromX(event.x)
+                onSeekListener?.invoke(progress, true)
+                performClick()
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                onSeekListener?.invoke(progress, true)
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
+    }
+
+    private fun updateProgressFromX(x: Float) {
+        progress = (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)
+        invalidate()
+    }
+}

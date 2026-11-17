@@ -279,16 +279,17 @@ class VideoDecoder(
                     isEnded = false
                 }
 
-                // 音频已经循环/重置：视频跟着回到 0，保证音画同步
+                // 音频已经循环/seek：视频跟着到同一个目标位置
                 if (playbackClock != null &&
                     playbackClock.generation() != lastClockGeneration
                 ) {
                     lastClockGeneration = playbackClock.generation()
-                    seekToInternal(codec, extractor, 0L)
+                    val clockTargetUs = playbackClock.seekTargetUs()
+                    seekToInternal(codec, extractor, clockTargetUs)
                     inputEnded = false
                     isFirstFrameReported = false
                     isEnded = false
-                    Log.i(TAG, "音频时钟重置，视频回到 0")
+                    Log.i(TAG, "音频时钟重置，视频 seek 到 ${clockTargetUs}us")
                 }
 
                 if (isPaused) {
@@ -372,10 +373,11 @@ class VideoDecoder(
                                         }
                                         lastClockGeneration = playbackClock.generation()
                                     }
-                                    seekToInternal(codec, extractor, 0L)
+                                    val clockTargetUs = playbackClock?.seekTargetUs() ?: 0L
+                                    seekToInternal(codec, extractor, clockTargetUs)
                                     inputEnded = false
                                     isFirstFrameReported = false
-                                    Log.i(TAG, "EOS → 回到 0 秒循环")
+                                    Log.i(TAG, "EOS → 回到 ${clockTargetUs}us")
                                 } else {
                                     isEnded = true
                                     isRunning = false

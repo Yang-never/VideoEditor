@@ -26,27 +26,48 @@
         android:textColor="@color/info_bar_text"
         android:textSize="12sp" />
 
-    <FrameLayout
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:orientation="vertical">
 
-        <SurfaceView
-            android:id="@+id/surfaceView"
+        <!-- 80%：视频预览，内部仍按原始比例居中，不裁剪不拉伸 -->
+        <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="match_parent" />
+            android:layout_height="0dp"
+            android:layout_weight="80">
 
-        <TextView
-            android:id="@+id/errorText"
+            <SurfaceView
+                android:id="@+id/surfaceView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <TextView
+                android:id="@+id/errorText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:background="@color/info_bar_background"
+                android:padding="16dp"
+                android:textColor="@color/error_text"
+                android:textSize="13sp"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <!-- 5%：留白，隔开预览和缩略图轨道 -->
+        <Space
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:background="@color/info_bar_background"
-            android:padding="16dp"
-            android:textColor="@color/error_text"
-            android:textSize="13sp"
-            android:visibility="gone" />
-    </FrameLayout>
+            android:layout_height="0dp"
+            android:layout_weight="5" />
+
+        <!-- 15%：缩略图轨道 + 游标 -->
+        <com.transsion.videopreview.ui.ThumbnailTrackView
+            android:id="@+id/thumbnailTrack"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="15" />
+    </LinearLayout>
 
     <LinearLayout
         android:id="@+id/bottomBar"
