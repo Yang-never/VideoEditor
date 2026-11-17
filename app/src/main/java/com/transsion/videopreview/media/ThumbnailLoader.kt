@@ -113,9 +113,8 @@ class ThumbnailLoader(
                         coverHeight,
                         squareSize
                     )
-                    if (bitmap != null) {
-                        bitmaps.add(bitmap)
-                    }
+                    // 失败也保留槽位，避免列表变短导致后续缩略图与时间点错位
+                    bitmaps.add(bitmap ?: createPlaceholder(squareSize))
                 }
             } catch (exception: Throwable) {
                 Log.w(TAG, "加载缩略图失败", exception)
@@ -174,6 +173,12 @@ class ThumbnailLoader(
         } catch (exception: Throwable) {
             Log.w(TAG, "取缩略图失败：timeUs=$timeUs", exception)
             null
+        }
+    }
+
+    private fun createPlaceholder(size: Int): Bitmap {
+        return Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(0xFF222222.toInt())
         }
     }
 
