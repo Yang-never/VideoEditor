@@ -206,24 +206,25 @@ class VideoDecoder(
         return info
     }
 
-    /** 启动解码线程；codec.start() 在这里做，保证线程一进入就能 dequeue。 */
-    fun start() {
+    /** 启动解码线程；startPaused=true 时只解第一帧，不继续播放。 */
+    fun start(startPaused: Boolean = false) {
         val codec = mediaCodec ?: error("请先调用 prepare()")
         if (isRunning) {
             return
         }
         codec.start()
         isRunning = true
-        isPaused = false
+        isPaused = startPaused
         isEnded = false
         isFirstFrameReported = false
-        needsFrameAfterSeek = false
+        // 暂停启动时也要允许解出第一帧，否则预览区是黑的
+        needsFrameAfterSeek = startPaused
         discardUntilUs = -1L
         lastClockGeneration = playbackClock?.generation() ?: -1
         decodeThread = Thread({ decodeLoop() }, "VideoDecoder").also { thread ->
             thread.start()
         }
-        Log.i(TAG, "解码线程已启动")
+        Log.i(TAG, "解码线程已启动，paused=$startPaused")
     }
 
     /** 非循环模式播放结束后，从 0 秒重新开始。 */

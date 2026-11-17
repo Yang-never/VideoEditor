@@ -81,8 +81,8 @@ class PreviewPipeline(
 
     // ------------------------------------------------------------ 对外 API
 
-    fun start(uri: Uri) {
-        renderHandler.post { startInternal(uri) }
+    fun start(uri: Uri, autoPlay: Boolean = true) {
+        renderHandler.post { startInternal(uri, autoPlay) }
     }
 
     fun pause() {
@@ -167,7 +167,7 @@ class PreviewPipeline(
 
     // ------------------------------------------------------------ 启动
 
-    private fun startInternal(uri: Uri) {
+    private fun startInternal(uri: Uri, autoPlay: Boolean) {
         if (isReleased) {
             return
         }
@@ -188,7 +188,7 @@ class PreviewPipeline(
                 val audioInfo = audio.prepare()
                 if (audioInfo != null) {
                     audio.isLooping = isLooping
-                    audio.start()
+                    audio.start(startPaused = !autoPlay)
                     audioPlayer = audio
                     playbackClock = audio
                 } else {
@@ -213,7 +213,7 @@ class PreviewPipeline(
             renderer.setVideoSize(info.width, info.height)
             renderer.setRotation(info.rotationDegrees)
             decoder.isLooping = isLooping
-            decoder.start()
+            decoder.start(startPaused = !autoPlay)
 
             // Surface ② 可能比 start 先到，这里补建窗口面
             attachWindowSurface()

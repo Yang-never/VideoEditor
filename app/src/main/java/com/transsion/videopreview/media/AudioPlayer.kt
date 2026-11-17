@@ -170,8 +170,8 @@ class AudioPlayer(
         return info
     }
 
-    /** 启动 AudioTrack 和音频解码线程。 */
-    fun start() {
+    /** 启动 AudioTrack 和音频解码线程；startPaused=true 时先不出声。 */
+    fun start(startPaused: Boolean = false) {
         val codec = mediaCodec ?: error("请先调用 prepare()")
         val track = audioTrack ?: error("AudioTrack 未创建")
         if (isRunning) {
@@ -179,19 +179,21 @@ class AudioPlayer(
         }
 
         codec.start()
-        track.play()
         isRunning = true
-        isPaused = false
+        isPaused = startPaused
         isEnded = false
         isReady = true
         basePtsUs = 0L
         hasBasePts = false
         discardAudioUntilUs = -1L
         clockSeekTargetUs = 0L
+        if (!startPaused) {
+            track.play()
+        }
         audioThread = Thread({ audioLoop() }, "AudioDecoder").also { thread ->
             thread.start()
         }
-        Log.i(TAG, "音频线程已启动：${sampleRate}Hz, ${channelCount}ch")
+        Log.i(TAG, "音频线程已启动：${sampleRate}Hz, ${channelCount}ch, paused=$startPaused")
     }
 
     /** 循环/重播时重置音频到 0。 */

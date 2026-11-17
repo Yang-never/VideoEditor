@@ -2,8 +2,6 @@ package com.transsion.videopreview
 
 import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.SurfaceView
@@ -52,18 +50,19 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     private var displayName: String = ""
     private var lastSeekAtMs = 0L
 
-    private val uiHandler = Handler(Looper.getMainLooper())
     private val progressUpdater = object : Runnable {
         override fun run() {
-            if (isPlaying) {
-                updateProgressFromPipeline()
+            if (!isPlaying || !this@PreviewActivity::thumbnailTrack.isInitialized) {
+                return
             }
-            uiHandler.postDelayed(this, 100L)
+            updateProgressFromPipeline()
+            // 跟随屏幕刷新率，而不是固定 100ms 轮询
+            thumbnailTrack.postOnAnimation(this)
         }
     }
 
-    /** 用户希望播放还是暂停；退后台时不会改变它 */
-    private var isPlaying = true
+    /** 用户希望播放还是暂停；导入后默认暂停 */
+    private var isPlaying = false
     private var isLooping = true
     private var hasEnded = false
 
@@ -91,7 +90,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
         val pipeline = PreviewPipeline(this, surfaceView.holder)
         pipeline.listener = this
         previewPipeline = pipeline
-        pipeline.start(videoUri)
+        pipeline.start(videoUri, autoPlay = false)
     }
 
     private fun bindViews() {
@@ -120,15 +119,18 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
                 hasEnded = false
                 isPlaying = true
                 updatePlayPauseButton()
+                startProgressUpdates()
                 return@setOnClickListener
             }
 
             isPlaying = !isPlaying
             if (isPlaying) {
                 pipeline.resume()
+                startProgressUpdates()
             } else {
                 pipeline.pause()
                 updateProgressFromPipeline()
+                stopProgressUpdates()
             }
             updatePlayPauseButton()
         }
@@ -168,6 +170,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
         if (isPlaying) {
             isPlaying = false
             pipeline.pause()
+            stopProgressUpdates()
             updatePlayPauseButton()
         }
 
@@ -195,12 +198,17 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     }
 
     private fun startProgressUpdates() {
-        uiHandler.removeCallbacks(progressUpdater)
-        uiHandler.post(progressUpdater)
+        if (!this::thumbnailTrack.isInitialized) {
+            return
+        }
+        thumbnailTrack.removeCallbacks(progressUpdater)
+        thumbnailTrack.postOnAnimation(progressUpdater)
     }
 
     private fun stopProgressUpdates() {
-        uiHandler.removeCallbacks(progressUpdater)
+        if (this::thumbnailTrack.isInitialized) {
+            thumbnailTrack.removeCallbacks(progressUpdater)
+        }
     }
 
     private fun loadThumbnails() {
@@ -259,9 +267,9 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     override fun onStart() {
         super.onStart()
         Log.i(TAG, "onStart")
-        startProgressUpdates()
         if (isPlaying) {
             previewPipeline?.resume()
+            startProgressUpdates()
         }
     }
 
@@ -318,6 +326,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
             Log.i(TAG, "播放结束")
             hasEnded = true
             isPlaying = false
+            stopProgressUpdates()
             thumbnailTrack.setProgress(1f)
             updatePlayPauseButton()
         }

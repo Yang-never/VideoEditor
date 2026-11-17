@@ -64,6 +64,7 @@ class ThumbnailTrackView @JvmOverloads constructor(
     }
     private val thumbnailRect = RectF()
     private val sourceRect = Rect()
+    private var stripCache: Bitmap? = null
 
     init {
         isClickable = true
@@ -76,6 +77,7 @@ class ThumbnailTrackView @JvmOverloads constructor(
 
     fun setDurationUs(durationUs: Long) {
         this.durationUs = durationUs.coerceAtLeast(0L)
+        rebuildStripCache()
     }
 
     fun setProgress(value: Float) {
@@ -93,7 +95,7 @@ class ThumbnailTrackView @JvmOverloads constructor(
                 old.recycle()
             }
         }
-        invalidate()
+        rebuildStripCache()
     }
 
     /** 页面销毁时回收缩略图，避免 Bitmap 泄漏。 */
@@ -104,19 +106,46 @@ class ThumbnailTrackView @JvmOverloads constructor(
             }
         }
         thumbnails = emptyList()
+        stripCache?.recycle()
+        stripCache = null
         onSeekListener = null
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        rebuildStripCache()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
-
         if (width <= 0 || height <= 0) {
             return
         }
-
-        drawThumbnails(canvas)
+        if (stripCache == null) {
+            rebuildStripCache()
+        }
+        // 缩略图轨道是静态的，只在尺寸/图片变化时重建缓存；
+        // 播放时每帧只画缓存 + 游标，避免反复 draw 10 张 Bitmap。
+        stripCache?.let { cache ->
+            if (!cache.isRecycled) {
+                canvas.drawBitmap(cache, 0f, 0f, null)
+            }
+        }
         drawCursor(canvas)
+    }
+
+    private fun rebuildStripCache() {
+        if (width <= 0 || height <= 0) {
+            return
+        }
+        val oldCache = stripCache
+        val cache = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val cacheCanvas = Canvas(cache)
+        cacheCanvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), backgroundPaint)
+        drawThumbnails(cacheCanvas)
+        stripCache = cache
+        oldCache?.recycle()
+        invalidate()
     }
 
     private fun drawThumbnails(canvas: Canvas) {
