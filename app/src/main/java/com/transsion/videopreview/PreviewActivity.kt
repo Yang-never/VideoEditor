@@ -232,14 +232,12 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
             return
         }
 
-        val gapPx = resources.getDimensionPixelSize(R.dimen.thumbnail_gap)
         loader.load(
             durationUs = info.durationUs,
             contentWidth = info.displayWidth,
             contentHeight = info.displayHeight,
             trackWidth = trackWidth,
             trackHeight = trackHeight,
-            gapPx = gapPx,
         ) { bitmaps ->
             runOnUiThread {
                 if (isFinishing || isDestroyed) {

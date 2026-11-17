@@ -15,18 +15,14 @@ import kotlin.math.roundToInt
 /**
  * 视频缩略图加载器（单线程后台执行）。
  *
- * 数量算法：
- * 1. 按 32dp 最小可读宽度，算轨道最多能放多少张；
- * 2. 按“至少每 2 秒一张”算时长需要多少张；
- * 3. 取两者交集，并保证短素材至少 10 张、最多 20 张。
+ * 只负责按 [ThumbnailTimelineCalculator] 算出的时间点取帧：
+ * - 张数：trackWidthPx = durationSeconds × pxPerSecond；
+ *         count = clamp(ceil(trackWidthPx / thumbnailSizePx), 3, 40)；
+ * - 时间点：每个格子取中点 timeUs = durationUs × (index + 0.5) / count；
+ * - 画面统一 centerCrop 成正方形，不负责时间轴布局。
  *
- * 取帧时间点用每个格子的中心：
- *   timeUs = durationUs * (index + 0.5) / count
- *
- * 画面统一 centerCrop 成正方形：
- * - 先按视频比例取一张“能盖住正方形”的 cover；
- * - 再从 cover 中心裁出 squareSize × squareSize；
- * - 避免直接缩放成正方形导致拉伸。
+ * Demo 的轨道宽度固定为屏幕可用宽度，所以 pxPerSecond 由
+ * “轨道宽度 ÷ 时长”反算；以后加时间轴缩放时传真实 pxPerSecond 即可。
  */
 class ThumbnailLoader(
     private val context: Context,
@@ -35,7 +31,7 @@ class ThumbnailLoader(
 
     companion object {
         private const val TAG = "ThumbnailLoader"
-        private const val MAX_THUMBNAILS = 20
+        private const val THUMBNAIL_SIZE_DP = 40f
     }
 
     private val executor = Executors.newSingleThreadExecutor()
@@ -48,7 +44,6 @@ class ThumbnailLoader(
         contentHeight: Int,
         trackWidth: Int,
         trackHeight: Int,
-        gapPx: Int,
         callback: (List<Bitmap>) -> Unit,
     ) {
         if (durationUs <= 0L || trackWidth <= 0 || trackHeight <= 0) {
@@ -58,28 +53,27 @@ class ThumbnailLoader(
         val height = if (contentHeight > 0) contentHeight else 9
         val contentAspect = width.toFloat() / height.toFloat()
 
-        // 标准时间轴思路：
-        // 1) 先按“最小可读缩略图宽度”算轨道最多能放几张；
-        // 2) 再按“至少每 2 秒一张”算时长需要几张；
-        // 3) 两者取交集，并保证至少 10 张，短素材也能铺满轨道。
+        // Demo 没有时间轴缩放：用轨道宽度反算 pxPerSecond，
+        // 让视频片段正好铺满当前可见轨道。
         val density = context.resources.displayMetrics.density
-        val minThumbWidthPx = (32f * density).roundToInt().coerceAtLeast(1)
-        val maxCountByWidth = max(
-            1,
-            ((trackWidth + gapPx).toFloat() / (minThumbWidthPx + gapPx).toFloat()).toInt()
-        ).coerceAtMost(MAX_THUMBNAILS)
+        val thumbnailSizePx = (THUMBNAIL_SIZE_DP * density)
+            .roundToInt()
+            .coerceAtLeast(1)
+        val durationSeconds = durationUs / 1_000_000f
+        val pxPerSecond = trackWidth / durationSeconds.coerceAtLeast(0.001f)
 
-        val minCount = min(10, maxCountByWidth)
-        val intervalUs = max(2_000_000L, durationUs / maxCountByWidth)
-        val countByDuration = ceil(durationUs.toDouble() / intervalUs.toDouble()).toInt()
-        val count = countByDuration.coerceIn(minCount, maxCountByWidth)
-
-        val slotWidth = (trackWidth - gapPx * (count - 1)).toFloat() / count
-        // 所有缩略图统一成正方形：边长取槽宽和轨道高度的较小值。
-        val squareSize = min(
-            slotWidth.roundToInt().coerceAtLeast(1),
-            trackHeight
+        val plan = ThumbnailTimelineCalculator.buildPlan(
+            durationUs = durationUs,
+            pxPerSecond = pxPerSecond,
+            thumbnailSizePx = thumbnailSizePx,
+        ) ?: return
+        Log.i(
+            TAG,
+            "缩略图计划：count=${plan.count}, trackWidthPx=${plan.trackWidthPx}, " +
+                "pxPerSecond=$pxPerSecond, thumbnailSizePx=$thumbnailSizePx"
         )
+
+        val squareSize = min(plan.thumbnailSizePx, trackHeight)
 
         // 先按视频比例取一张“能盖住正方形”的图，再 centerCrop 成正方形，
         // 避免 getScaledFrameAtTime 直接压成正方形导致画面拉伸。
@@ -99,16 +93,13 @@ class ThumbnailLoader(
             val retriever = MediaMetadataRetriever()
             try {
                 retriever.setDataSource(context, uri)
-                for (index in 0 until count) {
+                for (sample in plan.samples) {
                     if (currentRequest != requestId) {
                         break
                     }
-                    val timeUs = (durationUs * (index + 0.5) / count)
-                        .toLong()
-                        .coerceIn(0L, (durationUs - 1L).coerceAtLeast(0L))
                     val bitmap = extractFrame(
                         retriever,
-                        timeUs,
+                        sample.timeUs,
                         coverWidth,
                         coverHeight,
                         squareSize
