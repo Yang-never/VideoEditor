@@ -20,7 +20,9 @@ import android.view.Surface
  * 2. 按“硬解优先、软解兜底”选 MediaCodec；
  * 3. configure 到 GL 侧 Surface ①，解码结果零拷贝写入；
  * 4. 在独立线程里跑 decodeLoop，按 PTS 控制播放节奏；
- * 5. 支持暂停、恢复、seek、循环、释放。
+ * 5. 支持暂停、恢复、精确 seek、循环、释放；
+ * 6. seek 时先到前一个同步帧，再丢弃目标 PTS 之前的输出，只显示第一帧 >= target；
+ * 7. startPaused=true 时只解首帧，用于导入后默认暂停。
  *
  * 线程模型：
  * - prepare()/start()/pause()/resume()/seekTo()/release() 由外部线程调用；
@@ -351,8 +353,6 @@ class VideoDecoder(
 
                     MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
 
-                    MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> Unit
-
                     else -> {
                         if (outputBufferIndex >= 0) {
                             val presentationTimeUs =
@@ -487,7 +487,8 @@ class VideoDecoder(
 
     /**
      * 音频主时钟等待：音频播到 targetUs 才放行视频帧。
-     * generation 变化说明音频已经循环，立即返回，让外层回到 0。
+     * generation 变化说明音频已经循环/seek，立即返回，
+     * 外层会在下一轮 seek 到 playbackClock.seekTargetUs()。
      */
     private fun waitForAudioClock(targetUs: Long) {
         val clock = playbackClock ?: return

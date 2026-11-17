@@ -18,12 +18,14 @@ import com.transsion.videopreview.media.VideoDecoder
 import com.transsion.videopreview.media.VideoInfo
 
 /**
- * 把 EGL、渲染器、解码器和 SurfaceView 生命周期串成一条预览管线。
+ * 把 EGL、渲染器、音视频解码器和 SurfaceView 生命周期串成一条预览管线。
  *
  * 线程：
  * - 主线程：UI、按钮、SurfaceHolder 回调（只记录状态 + post）；
  * - 渲染线程：所有 EGL/GL 调用、SurfaceTexture 消费、资源释放；
- * - 解码线程：MediaExtractor/MediaCodec 的 dequeue/queue 循环。
+ * - 视频解码线程：MediaExtractor/MediaCodec 的 dequeue/queue 循环；
+ * - 音频解码线程：音频 dequeue/queue + AudioTrack.write；
+ * - 缩略图线程：由 ThumbnailLoader 管理，只负责取帧，不参与播放。
  *
  * 显示策略：
  * 视频始终按原始宽高比完整、居中显示，不裁剪、不拉伸。
@@ -81,6 +83,11 @@ class PreviewPipeline(
 
     // ------------------------------------------------------------ 对外 API
 
+    /**
+     * 启动管线。
+     *
+     * @param autoPlay false 时音频不播放、视频只解第一帧，用于导入后默认暂停。
+     */
     fun start(uri: Uri, autoPlay: Boolean = true) {
         renderHandler.post { startInternal(uri, autoPlay) }
     }

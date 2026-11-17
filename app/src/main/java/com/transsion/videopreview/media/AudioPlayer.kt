@@ -19,11 +19,13 @@ import kotlin.math.max
  * 它同时实现 [PlaybackClock]：
  * - 位置来自 AudioTrack 的 playbackHeadPosition；
  * - 视频解码器按这个位置等待，实现“音频为主时钟”的音画同步；
- * - 循环时 generation +1，视频据此回到 0。
+ * - 循环/seek 时 generation +1，并记录 seekTargetUs，视频据此到同一目标；
+ * - 支持 startPaused，用于导入后默认暂停。
  *
  * 线程：
- * - prepare()/start()/pause()/resume()/release() 由外部线程调用；
- * - audioLoop() 在独立的 AudioDecoder 线程里跑，AudioTrack.write 会自然限速。
+ * - prepare()/start()/pause()/resume()/seekTo()/release() 由外部线程调用；
+ * - audioLoop() 在独立的 AudioDecoder 线程里跑，AudioTrack.write 会自然限速；
+ * - seek/循环实际在音频线程执行，避免跨线程操作 AudioTrack/codec。
  */
 class AudioPlayer(
     private val context: Context,
@@ -71,13 +73,15 @@ class AudioPlayer(
     @Volatile
     var isLooping: Boolean = true
 
-    /** 每次循环/重置 +1，视频用它判断音频是否已经回到 0 */
+    /** 每次循环/seek/重置 +1，视频据此判断是否要跟随到 seekTargetUs */
     @Volatile
     private var clockGeneration = 0
 
     private var sampleRate = 0
     private var channelCount = 0
     private var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
+
+    @Volatile
     private var basePtsUs = 0L
     private var hasBasePts = false
     private var discardAudioUntilUs = -1L
@@ -317,8 +321,6 @@ class AudioPlayer(
                     }
 
                     MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
-
-                    MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> Unit
 
                     else -> {
                         if (outputBufferIndex >= 0) {

@@ -10,7 +10,7 @@ interface PlaybackClock {
     /** 当前播放位置，微秒 */
     fun positionUs(): Long
 
-    /** 每次循环/重置 +1，视频用它判断“音频已经回到 0” */
+    /** 每次循环/seek/重置 +1，视频据此判断是否要跟随到 seekTargetUs */
     fun generation(): Int
 
     /** 音频是否已经启动、可以取位置 */

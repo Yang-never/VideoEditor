@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import android.view.SurfaceView
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
@@ -19,14 +20,14 @@ import java.util.Locale
 /**
  * 预览页。
  *
- * 只负责 UI 和生命周期转发：
- * - 播放 / 暂停；
- * - 循环开 / 关；
- * - 把 URI 交给 PreviewPipeline；
- * - 显示视频信息和错误。
+ * 负责：
+ * - 80/5/15 布局：视频预览 / 留白 / 正方形缩略图轨道；
+ * - 缩略图后台加载与轨道刷新；
+ * - 播放 / 暂停、循环、重播；
+ * - 拖动游标：先暂停，再按音频主时钟精确 seek；
+ * - 播放时游标跟随 vsync，暂停时停在当前位置。
  *
- * 画面策略固定为“原始宽高比、完整居中、不裁剪、不拉伸”，
- * 所以界面上不再提供画幅切换。
+ * 视频画面固定“原始宽高比、完整居中、不裁剪、不拉伸”。
  */
 class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
 
@@ -49,10 +50,14 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     private var audioInfo: AudioInfo? = null
     private var displayName: String = ""
     private var lastSeekAtMs = 0L
+    private var progressUpdatesActive = false
 
     private val progressUpdater = object : Runnable {
         override fun run() {
-            if (!isPlaying || !this@PreviewActivity::thumbnailTrack.isInitialized) {
+            if (!progressUpdatesActive ||
+                !isPlaying ||
+                !this@PreviewActivity::thumbnailTrack.isInitialized
+            ) {
                 return
             }
             updateProgressFromPipeline()
@@ -104,7 +109,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
             onSeekRequested(progress, isFinal)
         }
 
-        errorText.visibility = android.view.View.GONE
+        errorText.visibility = View.GONE
         infoText.text = getString(R.string.preview_preparing)
     }
 
@@ -147,10 +152,10 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     }
 
     /**
-     * 拖动游标：
+     * 拖动/轻点游标：
      * 1. 正在播放就先暂停；
-     * 2. 再 seek；
-     * 3. 播放中拖动会节流，松手时一定执行最后一次 seek。
+     * 2. 再按音频主时钟 seek；
+     * 3. 拖动中 80ms 节流，松手一定执行最后一次 seek。
      */
     private fun onSeekRequested(progress: Float, isFinal: Boolean) {
         val info = videoInfo ?: return
@@ -201,11 +206,13 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
         if (!this::thumbnailTrack.isInitialized) {
             return
         }
+        progressUpdatesActive = true
         thumbnailTrack.removeCallbacks(progressUpdater)
         thumbnailTrack.postOnAnimation(progressUpdater)
     }
 
     private fun stopProgressUpdates() {
+        progressUpdatesActive = false
         if (this::thumbnailTrack.isInitialized) {
             thumbnailTrack.removeCallbacks(progressUpdater)
         }
@@ -317,7 +324,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     override fun onFirstFrameShown() {
         runOnUiThread {
             Log.i(TAG, "首帧已投递给 Surface ①")
-            errorText.visibility = android.view.View.GONE
+            errorText.visibility = View.GONE
         }
     }
 

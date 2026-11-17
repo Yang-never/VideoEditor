@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.util.AttributeSet
+import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -20,7 +21,7 @@ import kotlin.math.min
  * 视频缩略图轨道。
  *
  * 只负责：
- * - 画一排等宽缩略图；
+ * - 画一排正方形缩略图（centerCrop）；
  * - 画一个游标；
  * - 把触摸位置换算成 0..1 的进度，回调给 Activity。
  *
@@ -49,13 +50,13 @@ class ThumbnailTrackView @JvmOverloads constructor(
         color = ContextCompat.getColor(context, R.color.track_cursor)
         style = Paint.Style.FILL
     }
-    private val placeholderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = ContextCompat.getColor(context, R.color.track_placeholder)
-        style = Paint.Style.FILL
-    }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = ContextCompat.getColor(context, R.color.track_text)
-        textSize = 12f * resources.displayMetrics.scaledDensity
+        textSize = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            12f,
+            resources.displayMetrics
+        )
         textAlign = Paint.Align.CENTER
     }
     private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -84,8 +85,6 @@ class ThumbnailTrackView @JvmOverloads constructor(
         progress = value.coerceIn(0f, 1f)
         invalidate()
     }
-
-    fun getProgress(): Float = progress
 
     fun setThumbnails(newThumbnails: List<Bitmap>) {
         val oldThumbnails = thumbnails

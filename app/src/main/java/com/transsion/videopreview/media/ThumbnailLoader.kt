@@ -13,17 +13,20 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * 视频缩略图加载器。
+ * 视频缩略图加载器（单线程后台执行）。
  *
- * 数量算法（标准“按轨道宽度铺满”思路）：
- *   thumbHeight = 轨道高度
- *   thumbWidth  = thumbHeight * 视频显示宽高比
- *   count       = clamp(floor((轨道宽 + gap) / (thumbWidth + gap)), 1, MAX)
+ * 数量算法：
+ * 1. 按 32dp 最小可读宽度，算轨道最多能放多少张；
+ * 2. 按“至少每 2 秒一张”算时长需要多少张；
+ * 3. 取两者交集，并保证短素材至少 10 张、最多 20 张。
  *
  * 取帧时间点用每个格子的中心：
  *   timeUs = durationUs * (index + 0.5) / count
  *
- * 这样首尾不会取到空白帧，也不会全挤在关键帧上。
+ * 画面统一 centerCrop 成正方形：
+ * - 先按视频比例取一张“能盖住正方形”的 cover；
+ * - 再从 cover 中心裁出 squareSize × squareSize；
+ * - 避免直接缩放成正方形导致拉伸。
  */
 class ThumbnailLoader(
     private val context: Context,
