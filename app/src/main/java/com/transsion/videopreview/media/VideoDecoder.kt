@@ -78,8 +78,14 @@ class VideoDecoder(
     private var paceAnchorPtsUs = -1L
     private var paceAnchorWallNanos = 0L
     private var lastClockGeneration = -1
+    private var needsFrameAfterSeek = false
     private var videoTrackIndex = -1
     private var mimeType = ""
+
+    /** 最近一次投递给 Surface 的视频帧 PTS，供缩略图轨道游标使用 */
+    @Volatile
+    var currentPositionUs: Long = 0L
+        private set
 
     var videoInfo: VideoInfo? = null
         private set
@@ -210,6 +216,7 @@ class VideoDecoder(
         isPaused = false
         isEnded = false
         isFirstFrameReported = false
+        needsFrameAfterSeek = false
         lastClockGeneration = playbackClock?.generation() ?: -1
         decodeThread = Thread({ decodeLoop() }, "VideoDecoder").also { thread ->
             thread.start()
@@ -292,7 +299,7 @@ class VideoDecoder(
                     Log.i(TAG, "音频时钟重置，视频 seek 到 ${clockTargetUs}us")
                 }
 
-                if (isPaused) {
+                if (isPaused && !needsFrameAfterSeek) {
                     // 暂停期间墙钟还在走，恢复时重新锚定，避免瞬间快进
                     paceAnchorPtsUs = -1L
                     Thread.sleep(10L)
@@ -347,6 +354,8 @@ class VideoDecoder(
                         if (outputBufferIndex >= 0) {
                             waitForPresentationTime(bufferInfo.presentationTimeUs)
                             codec.releaseOutputBuffer(outputBufferIndex, true)
+                            currentPositionUs = bufferInfo.presentationTimeUs.coerceAtLeast(0L)
+                            needsFrameAfterSeek = false
 
                             if (!isFirstFrameReported) {
                                 isFirstFrameReported = true
@@ -513,6 +522,7 @@ class VideoDecoder(
         codec.flush()
         paceAnchorPtsUs = -1L
         paceAnchorWallNanos = 0L
+        needsFrameAfterSeek = true
         Log.i(TAG, "seek 完成：${positionUs}us")
     }
 

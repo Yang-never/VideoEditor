@@ -105,6 +105,15 @@ class PreviewPipeline(
         }
     }
 
+    /** 当前播放位置，微秒；缩略图轨道游标使用。 */
+    fun currentPositionUs(): Long {
+        val audio = audioPlayer
+        if (audio != null) {
+            return audio.positionUs()
+        }
+        return videoDecoder?.currentPositionUs ?: 0L
+    }
+
     /** 非循环模式播放结束后，从 0 秒重新开始。 */
     fun restart() {
         audioPlayer?.restart()

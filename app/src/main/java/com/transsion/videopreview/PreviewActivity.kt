@@ -2,6 +2,8 @@ package com.transsion.videopreview
 
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.SurfaceView
@@ -49,6 +51,16 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     private var audioInfo: AudioInfo? = null
     private var displayName: String = ""
     private var lastSeekAtMs = 0L
+
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val progressUpdater = object : Runnable {
+        override fun run() {
+            if (isPlaying) {
+                updateProgressFromPipeline()
+            }
+            uiHandler.postDelayed(this, 100L)
+        }
+    }
 
     /** 用户希望播放还是暂停；退后台时不会改变它 */
     private var isPlaying = true
@@ -103,6 +115,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
 
             if (hasEnded) {
                 // 非循环模式播放结束后，播放键变成“重播”
+                thumbnailTrack.setProgress(0f)
                 pipeline.restart()
                 hasEnded = false
                 isPlaying = true
@@ -115,6 +128,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
                 pipeline.resume()
             } else {
                 pipeline.pause()
+                updateProgressFromPipeline()
             }
             updatePlayPauseButton()
         }
@@ -165,6 +179,28 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
         if (isFinal) {
             thumbnailTrack.setProgress(safeProgress)
         }
+    }
+
+    private fun updateProgressFromPipeline() {
+        if (!this::thumbnailTrack.isInitialized) {
+            return
+        }
+        val info = videoInfo ?: return
+        val pipeline = previewPipeline ?: return
+        if (info.durationUs <= 0L) {
+            return
+        }
+        val positionUs = pipeline.currentPositionUs().coerceIn(0L, info.durationUs)
+        thumbnailTrack.setProgress(positionUs.toFloat() / info.durationUs.toFloat())
+    }
+
+    private fun startProgressUpdates() {
+        uiHandler.removeCallbacks(progressUpdater)
+        uiHandler.post(progressUpdater)
+    }
+
+    private fun stopProgressUpdates() {
+        uiHandler.removeCallbacks(progressUpdater)
     }
 
     private fun loadThumbnails() {
@@ -223,6 +259,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     override fun onStart() {
         super.onStart()
         Log.i(TAG, "onStart")
+        startProgressUpdates()
         if (isPlaying) {
             previewPipeline?.resume()
         }
@@ -231,15 +268,19 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     override fun onStop() {
         // 退后台停止喂帧，避免后台耗电和占用解码器；资源全部保留
         Log.i(TAG, "onStop")
+        stopProgressUpdates()
         previewPipeline?.pause()
         super.onStop()
     }
 
     override fun onDestroy() {
         Log.i(TAG, "onDestroy")
+        stopProgressUpdates()
         thumbnailLoader?.release()
         thumbnailLoader = null
-        thumbnailTrack.release()
+        if (this::thumbnailTrack.isInitialized) {
+            thumbnailTrack.release()
+        }
         previewPipeline?.release()
         previewPipeline = null
         super.onDestroy()
