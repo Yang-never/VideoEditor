@@ -6,7 +6,6 @@
     <string name="main_title">视频预览（音画同步 + 视频缩略图）</string>
     <string name="main_desc">MediaExtractor + MediaCodec + SurfaceView + AudioTrack 的零拷贝视频预览。\n\n视频用 ES3 + VAO 绘制，音频用 AudioTrack 播放，画面以音频播放头为主时钟做同步；底部缩略图轨道可以拖动游标 Seek，播放中会先暂停再 Seek。</string>
     <string name="btn_pick_video">选择视频</string>
-    <string name="main_picker_unavailable">当前系统不支持照片选择器，已改用系统文件选择器</string>
 
     <!-- 预览页 -->
     <string name="preview_preparing">正在准备解码器…</string>
@@ -21,7 +20,6 @@
     <string name="info_format">MIME：%1$s　分辨率：%2$s　旋转：%3$s　时长：%4$s\n解码器：%5$s</string>
     <string name="info_rotation_degrees">%1$d°</string>
     <string name="info_size">%1$d×%2$d</string>
-    <string name="info_duration">%1$s</string>
     <string name="info_duration_unknown">未知</string>
     <string name="info_name_prefix">文件：%1$s\n</string>
     <string name="info_audio_format">音频：%1$s　%2$d Hz　%3$d 声道</string>
