@@ -80,6 +80,7 @@ class AudioPlayer(
     private var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
     private var basePtsUs = 0L
     private var hasBasePts = false
+    private var discardAudioUntilUs = -1L
 
     /**
      * 打开音轨、选解码器、configure、创建 AudioTrack。
@@ -185,6 +186,7 @@ class AudioPlayer(
         isReady = true
         basePtsUs = 0L
         hasBasePts = false
+        discardAudioUntilUs = -1L
         clockSeekTargetUs = 0L
         audioThread = Thread({ audioLoop() }, "AudioDecoder").also { thread ->
             thread.start()
@@ -318,13 +320,26 @@ class AudioPlayer(
 
                     else -> {
                         if (outputBufferIndex >= 0) {
+                            val presentationTimeUs =
+                                bufferInfo.presentationTimeUs.coerceAtLeast(0L)
+                            val isEndOfStream =
+                                bufferInfo.flags and
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                            val shouldDiscard = discardAudioUntilUs >= 0L &&
+                                presentationTimeUs < discardAudioUntilUs &&
+                                !isEndOfStream
+
                             val outputBuffer = codec.getOutputBuffer(outputBufferIndex)
-                            if (outputBuffer != null && bufferInfo.size > 0) {
+                            if (!shouldDiscard &&
+                                outputBuffer != null &&
+                                bufferInfo.size > 0
+                            ) {
+                                discardAudioUntilUs = -1L
                                 outputBuffer.position(bufferInfo.offset)
                                 outputBuffer.limit(bufferInfo.offset + bufferInfo.size)
 
                                 if (!hasBasePts) {
-                                    basePtsUs = bufferInfo.presentationTimeUs.coerceAtLeast(0L)
+                                    basePtsUs = presentationTimeUs
                                     hasBasePts = true
                                 }
 
@@ -339,9 +354,7 @@ class AudioPlayer(
                             }
                             codec.releaseOutputBuffer(outputBufferIndex, false)
 
-                            if (bufferInfo.flags and
-                                MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                            ) {
+                            if (isEndOfStream) {
                                 if (isLooping) {
                                     resetToStart(codec, extractor, track)
                                     inputEnded = false
@@ -398,7 +411,8 @@ class AudioPlayer(
         codec.flush()
 
         basePtsUs = targetUs
-        hasBasePts = true
+        hasBasePts = false
+        discardAudioUntilUs = targetUs
         clockSeekTargetUs = targetUs
         clockGeneration += 1
         isEnded = false
@@ -421,6 +435,7 @@ class AudioPlayer(
         codec.flush()
         basePtsUs = 0L
         hasBasePts = false
+        discardAudioUntilUs = -1L
         clockSeekTargetUs = 0L
         clockGeneration += 1
         isEnded = false

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import java.util.concurrent.Executors
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -54,20 +55,27 @@ class ThumbnailLoader(
         val height = if (contentHeight > 0) contentHeight else 9
         val contentAspect = width.toFloat() / height.toFloat()
 
-        // 标准做法：每个缩略图槽位最多占轨道宽度的 1/8，
-        // 同时不能超过“按轨道高度铺满”的宽高比宽度，避免 16:9 被拉成细条。
-        val targetSlotWidth = trackWidth / 8f
-        val fullHeightWidth = trackHeight * contentAspect
-        val slotWidth = min(fullHeightWidth, targetSlotWidth).coerceAtLeast(1f)
+        // 标准时间轴思路：
+        // 1) 先按“最小可读缩略图宽度”算轨道最多能放几张；
+        // 2) 再按“至少每 2 秒一张”算时长需要几张；
+        // 3) 两者取交集，并保证至少 10 张，短素材也能铺满轨道。
+        val density = context.resources.displayMetrics.density
+        val minThumbWidthPx = (32f * density).roundToInt().coerceAtLeast(1)
+        val maxCountByWidth = max(
+            1,
+            ((trackWidth + gapPx).toFloat() / (minThumbWidthPx + gapPx).toFloat()).toInt()
+        ).coerceAtMost(MAX_THUMBNAILS)
+
+        val minCount = min(10, maxCountByWidth)
+        val intervalUs = max(2_000_000L, durationUs / maxCountByWidth)
+        val countByDuration = ceil(durationUs.toDouble() / intervalUs.toDouble()).toInt()
+        val count = countByDuration.coerceIn(minCount, maxCountByWidth)
+
+        val slotWidth = (trackWidth - gapPx * (count - 1)).toFloat() / count
         val thumbWidth = slotWidth.roundToInt().coerceAtLeast(1)
         val thumbHeight = (slotWidth / contentAspect)
             .roundToInt()
             .coerceIn(1, trackHeight)
-
-        val count = max(
-            1,
-            ((trackWidth + gapPx).toFloat() / (thumbWidth + gapPx).toFloat()).toInt()
-        ).coerceAtMost(MAX_THUMBNAILS)
 
         val currentRequest = ++requestId
         executor.execute {
@@ -120,14 +128,14 @@ class ThumbnailLoader(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                 retriever.getScaledFrameAtTime(
                     timeUs,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    MediaMetadataRetriever.OPTION_CLOSEST,
                     width,
                     height
                 )
             } else {
                 val original = retriever.getFrameAtTime(
                     timeUs,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+                    MediaMetadataRetriever.OPTION_CLOSEST
                 )
                 if (original == null) {
                     null

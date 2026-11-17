@@ -79,6 +79,7 @@ class VideoDecoder(
     private var paceAnchorWallNanos = 0L
     private var lastClockGeneration = -1
     private var needsFrameAfterSeek = false
+    private var discardUntilUs = -1L
     private var videoTrackIndex = -1
     private var mimeType = ""
 
@@ -217,6 +218,7 @@ class VideoDecoder(
         isEnded = false
         isFirstFrameReported = false
         needsFrameAfterSeek = false
+        discardUntilUs = -1L
         lastClockGeneration = playbackClock?.generation() ?: -1
         decodeThread = Thread({ decodeLoop() }, "VideoDecoder").also { thread ->
             thread.start()
@@ -352,47 +354,61 @@ class VideoDecoder(
 
                     else -> {
                         if (outputBufferIndex >= 0) {
-                            waitForPresentationTime(bufferInfo.presentationTimeUs)
-                            codec.releaseOutputBuffer(outputBufferIndex, true)
-                            currentPositionUs = bufferInfo.presentationTimeUs.coerceAtLeast(0L)
-                            needsFrameAfterSeek = false
+                            val presentationTimeUs =
+                                bufferInfo.presentationTimeUs.coerceAtLeast(0L)
+                            val isEndOfStream =
+                                bufferInfo.flags and
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
 
-                            if (!isFirstFrameReported) {
-                                isFirstFrameReported = true
-                                listener.onFirstFrameShown()
-                            }
-
-                            if (bufferInfo.flags and
-                                MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                            // 精确 seek：从关键帧开始解码，丢掉目标 PTS 之前的帧，
+                            // 只把第一帧 >= target 的画面投递到 Surface。
+                            if (discardUntilUs >= 0L &&
+                                presentationTimeUs < discardUntilUs &&
+                                !isEndOfStream
                             ) {
-                                if (isLooping) {
-                                    if (playbackClock != null) {
-                                        // 音频是主时钟：如果音频还没回 0，等它先循环；
-                                        // 如果音频已经循环过（generation 已变），直接 seek，避免多等一轮
-                                        val currentGeneration = playbackClock.generation()
-                                        if (currentGeneration == lastClockGeneration) {
-                                            val deadlineNanos =
-                                                System.nanoTime() + 2_000_000_000L
-                                            while (isRunning &&
-                                                playbackClock.generation() == currentGeneration &&
-                                                System.nanoTime() < deadlineNanos
-                                            ) {
-                                                Thread.sleep(10L)
+                                codec.releaseOutputBuffer(outputBufferIndex, false)
+                            } else {
+                                discardUntilUs = -1L
+                                waitForPresentationTime(presentationTimeUs)
+                                codec.releaseOutputBuffer(outputBufferIndex, true)
+                                currentPositionUs = presentationTimeUs
+                                needsFrameAfterSeek = false
+
+                                if (!isFirstFrameReported) {
+                                    isFirstFrameReported = true
+                                    listener.onFirstFrameShown()
+                                }
+
+                                if (isEndOfStream) {
+                                    if (isLooping) {
+                                        if (playbackClock != null) {
+                                            // 音频是主时钟：如果音频还没回 0，等它先循环；
+                                            // 如果音频已经循环过（generation 已变），直接 seek，避免多等一轮
+                                            val currentGeneration = playbackClock.generation()
+                                            if (currentGeneration == lastClockGeneration) {
+                                                val deadlineNanos =
+                                                    System.nanoTime() + 2_000_000_000L
+                                                while (isRunning &&
+                                                    playbackClock.generation() == currentGeneration &&
+                                                    System.nanoTime() < deadlineNanos
+                                                ) {
+                                                    Thread.sleep(10L)
+                                                }
                                             }
+                                            lastClockGeneration = playbackClock.generation()
                                         }
-                                        lastClockGeneration = playbackClock.generation()
+                                        val clockTargetUs = playbackClock?.seekTargetUs() ?: 0L
+                                        seekToInternal(codec, extractor, clockTargetUs)
+                                        inputEnded = false
+                                        isFirstFrameReported = false
+                                        Log.i(TAG, "EOS → 回到 ${clockTargetUs}us")
+                                    } else {
+                                        isEnded = true
+                                        isRunning = false
+                                        listener.onPlaybackEnded()
+                                        Log.i(TAG, "EOS → 停止")
+                                        break
                                     }
-                                    val clockTargetUs = playbackClock?.seekTargetUs() ?: 0L
-                                    seekToInternal(codec, extractor, clockTargetUs)
-                                    inputEnded = false
-                                    isFirstFrameReported = false
-                                    Log.i(TAG, "EOS → 回到 ${clockTargetUs}us")
-                                } else {
-                                    isEnded = true
-                                    isRunning = false
-                                    listener.onPlaybackEnded()
-                                    Log.i(TAG, "EOS → 停止")
-                                    break
                                 }
                             }
                         }
@@ -523,6 +539,7 @@ class VideoDecoder(
         paceAnchorPtsUs = -1L
         paceAnchorWallNanos = 0L
         needsFrameAfterSeek = true
+        discardUntilUs = positionUs.coerceAtLeast(0L)
         Log.i(TAG, "seek 完成：${positionUs}us")
     }
 

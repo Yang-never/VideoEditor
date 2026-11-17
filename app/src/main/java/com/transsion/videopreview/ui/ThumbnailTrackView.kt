@@ -8,8 +8,10 @@ import android.graphics.RectF
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import androidx.core.content.ContextCompat
 import com.transsion.videopreview.R
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
@@ -32,6 +34,9 @@ class ThumbnailTrackView @JvmOverloads constructor(
     private var durationUs: Long = 0L
     private var progress: Float = 0f
     private var onSeekListener: ((progress: Float, isFinal: Boolean) -> Unit)? = null
+    private var downX: Float = 0f
+    private var isDragging: Boolean = false
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     private val gapPx = resources.getDimensionPixelSize(R.dimen.thumbnail_gap)
     private val cursorWidthPx = resources.getDimensionPixelSize(R.dimen.thumbnail_cursor_width)
@@ -165,17 +170,33 @@ class ThumbnailTrackView @JvmOverloads constructor(
             return false
         }
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN,
-            MotionEvent.ACTION_MOVE,
-            -> {
+            MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
+                downX = event.x
+                isDragging = false
+                updateProgressFromX(event.x)
+                onSeekListener?.invoke(progress, false)
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                if (abs(event.x - downX) > touchSlop) {
+                    isDragging = true
+                }
                 updateProgressFromX(event.x)
                 onSeekListener?.invoke(progress, false)
                 return true
             }
 
             MotionEvent.ACTION_UP -> {
-                updateProgressFromX(event.x)
+                if (isDragging || thumbnails.isEmpty()) {
+                    updateProgressFromX(event.x)
+                } else {
+                    // 轻点缩略图：吸附到该缩略图的中心时间，
+                    // 这样预览帧和缩略图代表的时间点严格一致。
+                    snapToNearestThumbnail(event.x)
+                }
                 onSeekListener?.invoke(progress, true)
                 performClick()
                 return true
@@ -187,6 +208,23 @@ class ThumbnailTrackView @JvmOverloads constructor(
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun snapToNearestThumbnail(x: Float) {
+        if (thumbnails.isEmpty() || width <= 0) {
+            updateProgressFromX(x)
+            return
+        }
+        val count = thumbnails.size
+        val totalGap = gapPx * (count - 1)
+        val slotWidth = (width - totalGap).toFloat() / count
+        if (slotWidth <= 0f) {
+            updateProgressFromX(x)
+            return
+        }
+        val index = (x / (slotWidth + gapPx)).toInt().coerceIn(0, count - 1)
+        progress = (index + 0.5f) / count
+        invalidate()
     }
 
     override fun performClick(): Boolean {
