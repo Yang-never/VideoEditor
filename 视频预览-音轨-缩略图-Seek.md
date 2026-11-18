@@ -684,13 +684,13 @@ flowchart TD
 # 二、源代码
 
 > 只附 `app/src/main` 下的 Kotlin 和 XML 源码，不包含 Gradle 与 AndroidManifest。  
-> 包名：`com.transsion.videopreview`。
+> 包名：`com.videopreview`。
 ## 1. MainActivity.kt
 
-> 路径：`app/src/main/java/com/transsion/videopreview/MainActivity.kt`
+> 路径：`app/src/main/java/com/videopreview/MainActivity.kt`
 
 ```kotlin
-package com.transsion.videopreview
+package com.videopreview
 
 import android.content.Intent
 import android.net.Uri
@@ -778,10 +778,10 @@ class MainActivity : AppCompatActivity() {
 
 ## 2. PreviewActivity.kt
 
-> 路径：`app/src/main/java/com/transsion/videopreview/PreviewActivity.kt`
+> 路径：`app/src/main/java/com/videopreview/PreviewActivity.kt`
 
 ```kotlin
-package com.transsion.videopreview
+package com.videopreview
 
 import android.net.Uri
 import android.os.Bundle
@@ -794,10 +794,10 @@ import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import com.transsion.videopreview.media.AudioInfo
-import com.transsion.videopreview.media.ThumbnailLoader
-import com.transsion.videopreview.media.VideoInfo
-import com.transsion.videopreview.ui.ThumbnailTrackView
+import com.videopreview.media.AudioInfo
+import com.videopreview.media.ThumbnailLoader
+import com.videopreview.media.VideoInfo
+import com.videopreview.ui.ThumbnailTrackView
 import java.util.Locale
 
 /**
@@ -1174,10 +1174,10 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
 
 ## 3. PreviewPipeline.kt
 
-> 路径：`app/src/main/java/com/transsion/videopreview/PreviewPipeline.kt`
+> 路径：`app/src/main/java/com/videopreview/PreviewPipeline.kt`
 
 ```kotlin
-package com.transsion.videopreview
+package com.videopreview
 
 import android.content.Context
 import android.graphics.SurfaceTexture
@@ -1189,12 +1189,12 @@ import android.os.HandlerThread
 import android.util.Log
 import android.view.Surface
 import android.view.SurfaceHolder
-import com.transsion.videopreview.gl.EglCore
-import com.transsion.videopreview.gl.TextureRenderer
-import com.transsion.videopreview.media.AudioInfo
-import com.transsion.videopreview.media.AudioPlayer
-import com.transsion.videopreview.media.VideoDecoder
-import com.transsion.videopreview.media.VideoInfo
+import com.videopreview.gl.EglCore
+import com.videopreview.gl.TextureRenderer
+import com.videopreview.media.AudioInfo
+import com.videopreview.media.AudioPlayer
+import com.videopreview.media.VideoDecoder
+import com.videopreview.media.VideoInfo
 
 /**
  * 把 EGL、渲染器、音视频解码器和 SurfaceView 生命周期串成一条预览管线。
@@ -1570,10 +1570,10 @@ class PreviewPipeline(
 
 ## 4. EglCore.kt
 
-> 路径：`app/src/main/java/com/transsion/videopreview/gl/EglCore.kt`
+> 路径：`app/src/main/java/com/videopreview/gl/EglCore.kt`
 
 ```kotlin
-package com.transsion.videopreview.gl
+package com.videopreview.gl
 
 import android.opengl.EGL14
 import android.opengl.EGLConfig
@@ -1797,10 +1797,10 @@ class EglCore {
 
 ## 5. TextureRenderer.kt
 
-> 路径：`app/src/main/java/com/transsion/videopreview/gl/TextureRenderer.kt`
+> 路径：`app/src/main/java/com/videopreview/gl/TextureRenderer.kt`
 
 ```kotlin
-package com.transsion.videopreview.gl
+package com.videopreview.gl
 
 import android.graphics.SurfaceTexture
 import android.opengl.EGLSurface
@@ -2206,10 +2206,10 @@ class TextureRenderer(private val eglCore: EglCore) {
 
 ## 6. VideoDecoder.kt
 
-> 路径：`app/src/main/java/com/transsion/videopreview/media/VideoDecoder.kt`
+> 路径：`app/src/main/java/com/videopreview/media/VideoDecoder.kt`
 
 ```kotlin
-package com.transsion.videopreview.media
+package com.videopreview.media
 
 import android.content.Context
 import android.content.res.AssetFileDescriptor
@@ -2909,10 +2909,10 @@ class VideoDecoder(
 
 ## 7. AudioPlayer.kt
 
-> 路径：`app/src/main/java/com/transsion/videopreview/media/AudioPlayer.kt`
+> 路径：`app/src/main/java/com/videopreview/media/AudioPlayer.kt`
 
 ```kotlin
-package com.transsion.videopreview.media
+package com.videopreview.media
 
 import android.content.Context
 import android.content.res.AssetFileDescriptor
@@ -3485,10 +3485,10 @@ class AudioPlayer(
 
 ## 8. PlaybackClock.kt
 
-> 路径：`app/src/main/java/com/transsion/videopreview/media/PlaybackClock.kt`
+> 路径：`app/src/main/java/com/videopreview/media/PlaybackClock.kt`
 
 ```kotlin
-package com.transsion.videopreview.media
+package com.videopreview.media
 
 /**
  * 视频同步用的时钟。
@@ -3513,10 +3513,10 @@ interface PlaybackClock {
 
 ## 9. AudioInfo.kt
 
-> 路径：`app/src/main/java/com/transsion/videopreview/media/AudioInfo.kt`
+> 路径：`app/src/main/java/com/videopreview/media/AudioInfo.kt`
 
 ```kotlin
-package com.transsion.videopreview.media
+package com.videopreview.media
 
 /** 音频轨的静态信息，用于界面显示。 */
 data class AudioInfo(
@@ -3529,10 +3529,10 @@ data class AudioInfo(
 
 ## 10. VideoInfo.kt
 
-> 路径：`app/src/main/java/com/transsion/videopreview/media/VideoInfo.kt`
+> 路径：`app/src/main/java/com/videopreview/media/VideoInfo.kt`
 
 ```kotlin
-package com.transsion.videopreview.media
+package com.videopreview.media
 
 /**
  * 职责：纯数据类，描述一路视频轨的“静态信息”，供 UI 顶部信息条显示。
@@ -3567,10 +3567,10 @@ data class VideoInfo(
 
 ## 11. ThumbnailTimelineCalculator.kt
 
-> 路径：`app/src/main/java/com/transsion/videopreview/media/ThumbnailTimelineCalculator.kt`
+> 路径：`app/src/main/java/com/videopreview/media/ThumbnailTimelineCalculator.kt`
 
 ```kotlin
-package com.transsion.videopreview.media
+package com.videopreview.media
 
 import kotlin.math.ceil
 
@@ -3667,10 +3667,10 @@ object ThumbnailTimelineCalculator {
 
 ## 12. ThumbnailLoader.kt
 
-> 路径：`app/src/main/java/com/transsion/videopreview/media/ThumbnailLoader.kt`
+> 路径：`app/src/main/java/com/videopreview/media/ThumbnailLoader.kt`
 
 ```kotlin
-package com.transsion.videopreview.media
+package com.videopreview.media
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -3874,10 +3874,10 @@ class ThumbnailLoader(
 
 ## 13. ThumbnailTrackView.kt
 
-> 路径：`app/src/main/java/com/transsion/videopreview/ui/ThumbnailTrackView.kt`
+> 路径：`app/src/main/java/com/videopreview/ui/ThumbnailTrackView.kt`
 
 ```kotlin
-package com.transsion.videopreview.ui
+package com.videopreview.ui
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -3891,7 +3891,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import androidx.core.content.ContextCompat
-import com.transsion.videopreview.R
+import com.videopreview.R
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -4278,7 +4278,7 @@ class ThumbnailTrackView @JvmOverloads constructor(
         android:layout_weight="5" />
 
     <!-- 15%：缩略图轨道 + 游标 -->
-    <com.transsion.videopreview.ui.ThumbnailTrackView
+    <com.videopreview.ui.ThumbnailTrackView
         android:id="@+id/thumbnailTrack"
         android:layout_width="match_parent"
         android:layout_height="0dp"

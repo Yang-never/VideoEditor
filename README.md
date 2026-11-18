@@ -51,10 +51,10 @@ VideoPreview
 ├── build.gradle.kts
 ├── gradle.properties
 └── app
-    ├── build.gradle.kts         # applicationId com.transsion.videopreview
+    ├── build.gradle.kts         # applicationId com.videopreview
     └── src/main
         ├── AndroidManifest.xml
-        ├── java/com/transsion/videopreview
+        ├── java/com/videopreview
         │   ├── MainActivity.kt
         │   ├── PreviewActivity.kt
         │   ├── PreviewPipeline.kt

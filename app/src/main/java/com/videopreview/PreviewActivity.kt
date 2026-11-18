@@ -1,4 +1,4 @@
-package com.transsion.videopreview
+package com.videopreview
 
 import android.net.Uri
 import android.os.Bundle
@@ -11,10 +11,10 @@ import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import com.transsion.videopreview.media.AudioInfo
-import com.transsion.videopreview.media.ThumbnailLoader
-import com.transsion.videopreview.media.VideoInfo
-import com.transsion.videopreview.ui.ThumbnailTrackView
+import com.videopreview.media.AudioInfo
+import com.videopreview.media.ThumbnailLoader
+import com.videopreview.media.VideoInfo
+import com.videopreview.ui.ThumbnailTrackView
 import java.util.Locale
 
 /**

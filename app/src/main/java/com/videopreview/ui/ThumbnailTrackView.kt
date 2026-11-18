@@ -1,4 +1,4 @@
-package com.transsion.videopreview.ui
+package com.videopreview.ui
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -12,7 +12,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import androidx.core.content.ContextCompat
-import com.transsion.videopreview.R
+import com.videopreview.R
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min

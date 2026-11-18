@@ -1,4 +1,4 @@
-package com.transsion.videopreview.gl
+package com.videopreview.gl
 
 import android.opengl.EGL14
 import android.opengl.EGLConfig

@@ -1,4 +1,4 @@
-package com.transsion.videopreview
+package com.videopreview
 
 import android.content.Intent
 import android.net.Uri

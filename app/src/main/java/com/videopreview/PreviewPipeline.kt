@@ -1,4 +1,4 @@
-package com.transsion.videopreview
+package com.videopreview
 
 import android.content.Context
 import android.graphics.SurfaceTexture
@@ -10,12 +10,12 @@ import android.os.HandlerThread
 import android.util.Log
 import android.view.Surface
 import android.view.SurfaceHolder
-import com.transsion.videopreview.gl.EglCore
-import com.transsion.videopreview.gl.TextureRenderer
-import com.transsion.videopreview.media.AudioInfo
-import com.transsion.videopreview.media.AudioPlayer
-import com.transsion.videopreview.media.VideoDecoder
-import com.transsion.videopreview.media.VideoInfo
+import com.videopreview.gl.EglCore
+import com.videopreview.gl.TextureRenderer
+import com.videopreview.media.AudioInfo
+import com.videopreview.media.AudioPlayer
+import com.videopreview.media.VideoDecoder
+import com.videopreview.media.VideoInfo
 
 /**
  * 把 EGL、渲染器、音视频解码器和 SurfaceView 生命周期串成一条预览管线。

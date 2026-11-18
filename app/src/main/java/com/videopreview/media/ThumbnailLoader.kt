@@ -1,4 +1,4 @@
-package com.transsion.videopreview.media
+package com.videopreview.media
 
 import android.content.Context
 import android.graphics.Bitmap

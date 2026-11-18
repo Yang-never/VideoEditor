@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.transsion.videopreview"
+    namespace = "com.videopreview"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.transsion.videopreview"
+        applicationId = "com.videopreview"
         minSdk = 24
         targetSdk = 34
         versionCode = 1

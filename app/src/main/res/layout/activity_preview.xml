@@ -57,7 +57,7 @@
         android:layout_weight="5" />
 
     <!-- 15%：缩略图轨道 + 游标 -->
-    <com.transsion.videopreview.ui.ThumbnailTrackView
+    <com.videopreview.ui.ThumbnailTrackView
         android:id="@+id/thumbnailTrack"
         android:layout_width="match_parent"
         android:layout_height="0dp"
