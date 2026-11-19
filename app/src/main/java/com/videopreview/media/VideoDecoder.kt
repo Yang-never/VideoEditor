@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import android.view.Surface
+import kotlin.math.abs
 
 /**
  * 视频解码器。
@@ -72,6 +73,14 @@ class VideoDecoder(
 
     @Volatile
     private var pendingSeekUs = -1L
+
+    /** 拖动游标时的实时预览目标；-1 表示没有拖动 */
+    @Volatile
+    private var scrubTargetUs = -1L
+
+    /** 向左拖时已经退到同步帧，等真正解出一帧再继续判断 */
+    @Volatile
+    private var scrubReloadPending = false
 
     @Volatile
     var isLooping: Boolean = true
@@ -217,6 +226,8 @@ class VideoDecoder(
         codec.start()
         isRunning = true
         isPaused = startPaused
+        scrubTargetUs = -1L
+        scrubReloadPending = false
         isEnded = false
         isFirstFrameReported = false
         // 暂停启动时也要允许解出第一帧，否则预览区是黑的
@@ -240,6 +251,8 @@ class VideoDecoder(
         seekToInternal(codec, extractor, 0L)
         isRunning = true
         isPaused = false
+        scrubTargetUs = -1L
+        scrubReloadPending = false
         isEnded = false
         isFirstFrameReported = false
         lastClockGeneration = playbackClock?.generation() ?: -1
@@ -263,8 +276,26 @@ class VideoDecoder(
 
     /** 请求跳转（微秒）。实际执行在解码线程，内部会 flush codec。 */
     fun seekTo(positionUs: Long) {
-        pendingSeekUs = positionUs.coerceAtLeast(0L)
+        val targetUs = positionUs.coerceAtLeast(0L)
+        scrubTargetUs = -1L
+        scrubReloadPending = false
+        // 拖动预览已经显示到目标附近时，不再 flush 一次
+        if (abs(targetUs - currentPositionUs) < 20_000L) {
+            discardUntilUs = -1L
+            needsFrameAfterSeek = false
+            return
+        }
+        pendingSeekUs = targetUs
         Log.i(TAG, "请求 seek 到 ${positionUs}us")
+    }
+
+    /**
+     * 拖动游标时的实时预览：
+     * - 目标在当前帧之后：不 flush，继续向前解码并逐帧显示；
+     * - 目标在当前帧之前较远：退回正常 seek。
+     */
+    fun scrubTo(positionUs: Long) {
+        scrubTargetUs = positionUs.coerceAtLeast(0L)
     }
 
     // ------------------------------------------------------------ 解码循环
@@ -291,20 +322,60 @@ class VideoDecoder(
                     isEnded = false
                 }
 
+                // 拖动预览：目标在当前帧之后时不 flush，继续向前解码
+                if (scrubTargetUs >= 0L) {
+                    val target = scrubTargetUs
+                    val delta = target - currentPositionUs
+                    if (scrubReloadPending) {
+                        // 已经退到同步帧，等真正解出一帧后再继续判断
+                        discardUntilUs = -1L
+                        needsFrameAfterSeek = true
+                    } else if (delta < -100_000L) {
+                        // 向左拖：退到同步帧后逐帧解码，而不是只跳到目标帧
+                        scrubReloadPending = true
+                        extractor.seekTo(target, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                        codec.flush()
+                        discardUntilUs = -1L
+                        needsFrameAfterSeek = true
+                        paceAnchorPtsUs = -1L
+                        paceAnchorWallNanos = 0L
+                        inputEnded = false
+                        isFirstFrameReported = false
+                        isEnded = false
+                    } else if (delta <= 0L) {
+                        // 已经追上目标：停止解码，等下一次手指移动
+                        scrubTargetUs = -1L
+                        discardUntilUs = -1L
+                        needsFrameAfterSeek = false
+                    } else {
+                        discardUntilUs = -1L
+                        needsFrameAfterSeek = true
+                    }
+                }
+
                 // 音频已经循环/seek：视频跟着到同一个目标位置
                 if (playbackClock != null &&
                     playbackClock.generation() != lastClockGeneration
                 ) {
                     lastClockGeneration = playbackClock.generation()
                     val clockTargetUs = playbackClock.seekTargetUs()
-                    seekToInternal(codec, extractor, clockTargetUs)
-                    inputEnded = false
-                    isFirstFrameReported = false
-                    isEnded = false
-                    Log.i(TAG, "音频时钟重置，视频 seek 到 ${clockTargetUs}us")
+                    scrubTargetUs = -1L
+                    scrubReloadPending = false
+                    if (abs(clockTargetUs - currentPositionUs) <= 50_000L) {
+                        // 拖动预览已经到目标附近，最终 seek 不再 flush 一次
+                        needsFrameAfterSeek = false
+                        discardUntilUs = -1L
+                        Log.i(TAG, "音频目标与当前帧接近，跳过视频 seek")
+                    } else {
+                        seekToInternal(codec, extractor, clockTargetUs)
+                        inputEnded = false
+                        isFirstFrameReported = false
+                        isEnded = false
+                        Log.i(TAG, "音频时钟重置，视频 seek 到 ${clockTargetUs}us")
+                    }
                 }
 
-                if (isPaused && !needsFrameAfterSeek) {
+                if (isPaused && !needsFrameAfterSeek && scrubTargetUs < 0L) {
                     // 暂停期间墙钟还在走，恢复时重新锚定，避免瞬间快进
                     paceAnchorPtsUs = -1L
                     Thread.sleep(10L)
@@ -361,14 +432,28 @@ class VideoDecoder(
                                 bufferInfo.flags and
                                     MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
 
-                            // 精确 seek：从关键帧开始解码，丢掉目标 PTS 之前的帧，
-                            // 只把第一帧 >= target 的画面投递到 Surface。
-                            if (discardUntilUs >= 0L &&
+                            // 拖动预览：不丢弃中间帧，逐帧显示，手指移动时画面连续
+                            if (scrubTargetUs >= 0L && !isEndOfStream) {
+                                waitForPresentationTime(presentationTimeUs)
+                                codec.releaseOutputBuffer(outputBufferIndex, true)
+                                currentPositionUs = presentationTimeUs
+                                needsFrameAfterSeek = false
+                                scrubReloadPending = false
+                                if (!isFirstFrameReported) {
+                                    isFirstFrameReported = true
+                                    listener.onFirstFrameShown()
+                                }
+                                if (presentationTimeUs >= scrubTargetUs) {
+                                    scrubTargetUs = -1L
+                                }
+                            } else if (discardUntilUs >= 0L &&
                                 presentationTimeUs < discardUntilUs &&
                                 !isEndOfStream
                             ) {
                                 codec.releaseOutputBuffer(outputBufferIndex, false)
                             } else {
+                                scrubTargetUs = -1L
+                                scrubReloadPending = false
                                 discardUntilUs = -1L
                                 waitForPresentationTime(presentationTimeUs)
                                 codec.releaseOutputBuffer(outputBufferIndex, true)
@@ -464,6 +549,10 @@ class VideoDecoder(
         if (presentationTimeUs < 0L) {
             return
         }
+        // 暂停拖动时按解码速度尽快刷新，不按 PTS 墙钟节流
+        if (isPaused) {
+            return
+        }
 
         // 有音频时，音频播放头就是主时钟：等到音频真正播到这一帧的 PTS
         if (playbackClock != null && playbackClock.isClockReady()) {
@@ -538,6 +627,8 @@ class VideoDecoder(
     ) {
         extractor.seekTo(positionUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
         codec.flush()
+        scrubTargetUs = -1L
+        scrubReloadPending = false
         paceAnchorPtsUs = -1L
         paceAnchorWallNanos = 0L
         needsFrameAfterSeek = true

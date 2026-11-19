@@ -50,6 +50,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     private var audioInfo: AudioInfo? = null
     private var displayName: String = ""
     private var lastSeekAtMs = 0L
+    private var displayedProgress = 0f
     private var progressUpdatesActive = false
 
     private val progressUpdater = object : Runnable {
@@ -120,6 +121,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
             if (hasEnded) {
                 // 非循环模式播放结束后，播放键变成“重播”
                 thumbnailTrack.setProgress(0f)
+                displayedProgress = 0f
                 pipeline.restart()
                 hasEnded = false
                 isPlaying = true
@@ -134,7 +136,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
                 startProgressUpdates()
             } else {
                 pipeline.pause()
-                updateProgressFromPipeline()
+                updateProgressFromPipeline(snap = true)
                 stopProgressUpdates()
             }
             updatePlayPauseButton()
@@ -155,7 +157,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
      * 拖动/轻点游标：
      * 1. 正在播放就先暂停；
      * 2. 再按音频主时钟 seek；
-     * 3. 拖动中 80ms 节流，松手一定执行最后一次 seek。
+     * 3. 拖动中按约 60fps 节流，持续刷新预览；松手一定执行最后一次 seek。
      */
     private fun onSeekRequested(progress: Float, isFinal: Boolean) {
         val info = videoInfo ?: return
@@ -180,16 +182,21 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
         }
 
         val now = SystemClock.elapsedRealtime()
-        if (isFinal || now - lastSeekAtMs >= 80L) {
+        if (isFinal) {
             lastSeekAtMs = now
             pipeline.seekTo(targetUs)
+            displayedProgress = safeProgress
+        } else if (now - lastSeekAtMs >= 16L) {
+            // 拖动中只刷视频，不 seek 音频；避免每次 flush 造成跳帧
+            lastSeekAtMs = now
+            pipeline.scrubTo(targetUs)
         }
         if (isFinal) {
             thumbnailTrack.setProgress(safeProgress)
         }
     }
 
-    private fun updateProgressFromPipeline() {
+    private fun updateProgressFromPipeline(snap: Boolean = false) {
         if (!this::thumbnailTrack.isInitialized) {
             return
         }
@@ -199,7 +206,18 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
             return
         }
         val positionUs = pipeline.currentPositionUs().coerceIn(0L, info.durationUs)
-        thumbnailTrack.setProgress(positionUs.toFloat() / info.durationUs.toFloat())
+        val target = positionUs.toFloat() / info.durationUs.toFloat()
+        if (snap) {
+            displayedProgress = target
+        } else {
+            val delta = target - displayedProgress
+            displayedProgress = if (delta < -0.05f || delta > 0.2f) {
+                target
+            } else {
+                displayedProgress + delta * 0.35f
+            }
+        }
+        thumbnailTrack.setProgress(displayedProgress.coerceIn(0f, 1f))
     }
 
     private fun startProgressUpdates() {
@@ -307,6 +325,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
             thumbnailTrack.setDurationUs(info.durationUs)
             thumbnailTrack.setThumbnails(emptyList())
             thumbnailTrack.setProgress(0f)
+            displayedProgress = 0f
             renderInfoText()
             thumbnailTrack.post { loadThumbnails() }
         }
@@ -333,6 +352,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
             isPlaying = false
             stopProgressUpdates()
             thumbnailTrack.setProgress(1f)
+            displayedProgress = 1f
             updatePlayPauseButton()
         }
     }

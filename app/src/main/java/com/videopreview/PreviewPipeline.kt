@@ -112,6 +112,11 @@ class PreviewPipeline(
         }
     }
 
+    /** 拖动中的实时预览：只让视频连续解码，不 seek 音频。 */
+    fun scrubTo(positionUs: Long) {
+        videoDecoder?.scrubTo(positionUs)
+    }
+
     /** 当前播放位置，微秒；缩略图轨道游标使用。 */
     fun currentPositionUs(): Long {
         val audio = audioPlayer
