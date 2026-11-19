@@ -206,7 +206,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
 
         Thread({
             val result = runCatching {
-                VideoExporter(applicationContext).export(uri)
+                VideoExporter(applicationContext).export(uri, muteAudio = isMuted)
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) {

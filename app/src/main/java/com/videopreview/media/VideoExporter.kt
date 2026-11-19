@@ -18,6 +18,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.nio.ByteBuffer
 
 /**
  * 静音导出：
@@ -28,8 +29,9 @@ import java.util.Locale
  *   → MediaCodec H.264 编码器输入 Surface
  *   → MediaMuxer 封装 MP4
  *
- * 导出结果只有视频，没有音频轨，所以是静音视频。
- * 这不是 remux，而是重新编码。
+ * 视频重新编码；音频是否写入由调用方传入的 muteAudio 决定：
+ * - 未静音：附带源视频的音频轨（直接复用源压缩音频样本）
+ * - 静音：视频文件不创建音频轨
  */
 class VideoExporter(private val context: Context) {
 
@@ -38,7 +40,18 @@ class VideoExporter(private val context: Context) {
         val displayPath: String,
     )
 
-    fun export(sourceUri: Uri): Result {
+    private data class AudioTrackData(
+        val format: MediaFormat,
+        val samples: List<AudioSample>,
+    )
+
+    private data class AudioSample(
+        val data: ByteArray,
+        val ptsUs: Long,
+        val flags: Int,
+    )
+
+    fun export(sourceUri: Uri, muteAudio: Boolean = false): Result {
         val outputName = "VideoPreview_${
             SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         }.mp4"
@@ -76,6 +89,7 @@ class VideoExporter(private val context: Context) {
             val outputHeight = (displayHeight / 2 * 2).coerceAtLeast(2)
             val frameRate = sourceFormat.getIntOrZero(MediaFormat.KEY_FRAME_RATE)
                 .takeIf { it in 15..60 } ?: 30
+            val audioData = if (muteAudio) null else readAudioTrack(sourceUri)
 
             eglCore = EglCore().also { it.makeCurrentOffscreen() }
             renderer = TextureRenderer(eglCore).also {
@@ -128,7 +142,8 @@ class VideoExporter(private val context: Context) {
                 encoder = encoder,
                 muxer = muxer,
                 renderer = renderer,
-                encoderEglSurface = encoderEglSurface
+                encoderEglSurface = encoderEglSurface,
+                audioData = audioData
             )
 
             muxer.stop()
@@ -166,6 +181,7 @@ class VideoExporter(private val context: Context) {
         muxer: MediaMuxer,
         renderer: TextureRenderer,
         encoderEglSurface: android.opengl.EGLSurface,
+        audioData: AudioTrackData?,
     ) {
         val decoderInfo = MediaCodec.BufferInfo()
         val encoderInfo = MediaCodec.BufferInfo()
@@ -174,6 +190,8 @@ class VideoExporter(private val context: Context) {
         var encoderDone = false
         var muxerStarted = false
         var outputTrack = -1
+        var audioOutputTrack = -1
+        var audioWritten = false
 
         fun drainEncoder(endOfStream: Boolean) {
             while (true) {
@@ -182,8 +200,28 @@ class VideoExporter(private val context: Context) {
                     index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         if (!muxerStarted) {
                             outputTrack = muxer.addTrack(encoder.outputFormat)
+                            if (audioData != null) {
+                                audioOutputTrack = muxer.addTrack(audioData.format)
+                            }
                             muxer.start()
                             muxerStarted = true
+                            if (audioData != null && !audioWritten) {
+                                audioWritten = true
+                                val audioInfo = MediaCodec.BufferInfo()
+                                audioData.samples.forEach { sample ->
+                                    audioInfo.set(
+                                        0,
+                                        sample.data.size,
+                                        sample.ptsUs,
+                                        sample.flags
+                                    )
+                                    muxer.writeSampleData(
+                                        audioOutputTrack,
+                                        ByteBuffer.wrap(sample.data),
+                                        audioInfo
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -289,6 +327,58 @@ class VideoExporter(private val context: Context) {
         } catch (exception: Throwable) {
             throw exception
         }
+    }
+
+    private fun readAudioTrack(sourceUri: Uri): AudioTrackData? {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(context, sourceUri, null)
+            val audioTrackIndex = findAudioTrack(extractor) ?: return null
+            val format = extractor.getTrackFormat(audioTrackIndex)
+            extractor.selectTrack(audioTrackIndex)
+
+            val samples = ArrayList<AudioSample>()
+            val buffer = ByteBuffer.allocateDirect(1024 * 1024)
+            while (true) {
+                val size = extractor.readSampleData(buffer, 0)
+                if (size < 0) {
+                    break
+                }
+                buffer.position(0)
+                buffer.limit(size)
+                val data = ByteArray(size)
+                buffer.get(data)
+                samples.add(
+                    AudioSample(
+                        data = data,
+                        ptsUs = extractor.sampleTime,
+                        flags = if (extractor.sampleFlags and
+                            MediaExtractor.SAMPLE_FLAG_SYNC != 0
+                        ) {
+                            MediaCodec.BUFFER_FLAG_KEY_FRAME
+                        } else {
+                            0
+                        }
+                    )
+                )
+                extractor.advance()
+            }
+            return if (samples.isEmpty()) null else AudioTrackData(format, samples)
+        } finally {
+            extractor.release()
+        }
+    }
+
+    private fun findAudioTrack(extractor: MediaExtractor): Int? {
+        for (index in 0 until extractor.trackCount) {
+            val mime = extractor.getTrackFormat(index)
+                .getString(MediaFormat.KEY_MIME)
+                ?: continue
+            if (mime.startsWith("audio/")) {
+                return index
+            }
+        }
+        return null
     }
 
     private fun findVideoTrack(extractor: MediaExtractor): Int? {
