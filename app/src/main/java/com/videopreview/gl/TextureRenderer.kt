@@ -162,7 +162,11 @@ class TextureRenderer(private val eglCore: EglCore) {
      * makeCurrent → updateTexImage → getTransformMatrix
      * → 清黑 → 算居中视口 → 画四边形 → 时间戳 → swap
      */
-    fun drawFrame(windowSurface: EGLSurface, presentationTimeNs: Long? = null) {
+    fun drawFrame(windowSurface: EGLSurface) {
+        drawFrame(windowSurface, null)
+    }
+
+    fun drawFrame(windowSurface: EGLSurface, presentationTimeNs: Long?) {
         val surfaceTexture = surfaceTexture ?: return
 
         eglCore.makeCurrent(windowSurface)
