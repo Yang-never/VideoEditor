@@ -162,7 +162,7 @@ class TextureRenderer(private val eglCore: EglCore) {
      * makeCurrent → updateTexImage → getTransformMatrix
      * → 清黑 → 算居中视口 → 画四边形 → 时间戳 → swap
      */
-    fun drawFrame(windowSurface: EGLSurface) {
+    fun drawFrame(windowSurface: EGLSurface, presentationTimeNs: Long? = null) {
         val surfaceTexture = surfaceTexture ?: return
 
         eglCore.makeCurrent(windowSurface)
@@ -221,7 +221,7 @@ class TextureRenderer(private val eglCore: EglCore) {
 
         drawQuad()
 
-        eglCore.setPresentationTime(surfaceTexture.timestamp)
+        eglCore.setPresentationTime(presentationTimeNs ?: surfaceTexture.timestamp)
         eglCore.swapBuffers()
     }
 

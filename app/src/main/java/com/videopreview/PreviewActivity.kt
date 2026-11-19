@@ -1,13 +1,16 @@
 package com.videopreview
 
+import android.app.AlertDialog
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import android.view.LayoutInflater
 import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -55,6 +58,9 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     private var displayName: String = ""
     private var isMuted = false
     private var isExporting = false
+    private var exportDialog: AlertDialog? = null
+    private var exportProgressBar: ProgressBar? = null
+    private var exportProgressText: TextView? = null
     private var lastSeekAtMs = 0L
     private var displayedProgress = 0f
     private var progressUpdatesActive = false
@@ -202,16 +208,29 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
         isExporting = true
         updateExportButton()
         updateMuteButton()
-        Toast.makeText(this, R.string.toast_exporting, Toast.LENGTH_SHORT).show()
+        showExportDialog()
 
         Thread({
             val result = runCatching {
-                VideoExporter(applicationContext).export(uri, muteAudio = isMuted)
+                VideoExporter(applicationContext).export(
+                    sourceUri = uri,
+                    muteAudio = isMuted,
+                    trimStartUs = 0L,
+                    trimEndUs = videoInfo?.durationUs ?: Long.MAX_VALUE,
+                    onProgress = { percent ->
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                updateExportProgress(percent)
+                            }
+                        }
+                    }
+                )
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) {
                     return@runOnUiThread
                 }
+                dismissExportDialog()
                 isExporting = false
                 updateExportButton()
                 updateMuteButton()
@@ -233,6 +252,37 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
                 }
             }
         }, "VideoExport").start()
+    }
+
+    private fun showExportDialog() {
+        if (exportDialog != null) {
+            return
+        }
+        val content = LayoutInflater.from(this)
+            .inflate(R.layout.dialog_export_progress, null)
+        exportProgressBar = content.findViewById(R.id.exportProgressBar)
+        exportProgressText = content.findViewById(R.id.exportProgressText)
+        exportProgressBar?.progress = 0
+        exportProgressText?.text = getString(R.string.export_progress_preparing)
+        exportDialog = AlertDialog.Builder(this)
+            .setTitle(R.string.export_progress_title)
+            .setView(content)
+            .setCancelable(false)
+            .show()
+    }
+
+    private fun updateExportProgress(percent: Int) {
+        val safePercent = percent.coerceIn(0, 100)
+        exportProgressBar?.progress = safePercent
+        exportProgressText?.text =
+            getString(R.string.export_progress_percent, safePercent)
+    }
+
+    private fun dismissExportDialog() {
+        exportDialog?.dismiss()
+        exportDialog = null
+        exportProgressBar = null
+        exportProgressText = null
     }
 
     /**
@@ -389,6 +439,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     override fun onDestroy() {
         Log.i(TAG, "onDestroy")
         stopProgressUpdates()
+        dismissExportDialog()
         thumbnailLoader?.release()
         thumbnailLoader = null
         if (this::thumbnailTrack.isInitialized) {
