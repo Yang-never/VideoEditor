@@ -13,6 +13,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.videopreview.media.AudioInfo
 import com.videopreview.media.ThumbnailLoader
+import com.videopreview.media.VideoExporter
 import com.videopreview.media.VideoInfo
 import com.videopreview.ui.ThumbnailTrackView
 import java.util.Locale
@@ -41,6 +42,8 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     private lateinit var infoText: TextView
     private lateinit var errorText: TextView
     private lateinit var playPauseButton: Button
+    private lateinit var muteButton: Button
+    private lateinit var exportButton: Button
     private lateinit var loopButton: Button
     private lateinit var thumbnailTrack: ThumbnailTrackView
     private var thumbnailLoader: ThumbnailLoader? = null
@@ -48,7 +51,10 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     private var previewPipeline: PreviewPipeline? = null
     private var videoInfo: VideoInfo? = null
     private var audioInfo: AudioInfo? = null
+    private var videoUri: Uri? = null
     private var displayName: String = ""
+    private var isMuted = false
+    private var isExporting = false
     private var lastSeekAtMs = 0L
     private var displayedProgress = 0f
     private var progressUpdatesActive = false
@@ -91,6 +97,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
         setupButtons()
 
         val videoUri = Uri.parse(uriString)
+        this.videoUri = videoUri
         thumbnailLoader = ThumbnailLoader(this, videoUri)
 
         val pipeline = PreviewPipeline(this, surfaceView.holder)
@@ -104,6 +111,8 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
         infoText = findViewById(R.id.infoText)
         errorText = findViewById(R.id.errorText)
         playPauseButton = findViewById(R.id.playPauseButton)
+        muteButton = findViewById(R.id.muteButton)
+        exportButton = findViewById(R.id.exportButton)
         loopButton = findViewById(R.id.loopButton)
         thumbnailTrack = findViewById(R.id.thumbnailTrack)
         thumbnailTrack.setOnSeekListener { progress, isFinal ->
@@ -142,6 +151,19 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
             updatePlayPauseButton()
         }
 
+        muteButton.setOnClickListener {
+            if (audioInfo == null || isExporting) {
+                return@setOnClickListener
+            }
+            isMuted = !isMuted
+            previewPipeline?.setMuted(isMuted)
+            updateMuteButton()
+        }
+
+        exportButton.setOnClickListener {
+            exportVideo()
+        }
+
         loopButton.setOnClickListener {
             val pipeline = previewPipeline ?: return@setOnClickListener
             isLooping = !isLooping
@@ -150,7 +172,67 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
         }
 
         updatePlayPauseButton()
+        updateMuteButton()
+        updateExportButton()
         updateLoopButton()
+    }
+
+    private fun updateMuteButton() {
+        muteButton.setText(if (isMuted) R.string.btn_unmute else R.string.btn_mute)
+        muteButton.isEnabled = audioInfo != null && !isExporting
+    }
+
+    private fun updateExportButton() {
+        exportButton.setText(if (isExporting) R.string.btn_exporting else R.string.btn_export)
+        exportButton.isEnabled = videoInfo != null && !isExporting
+    }
+
+    private fun exportVideo() {
+        if (isExporting) {
+            return
+        }
+        val uri = videoUri ?: return
+        if (isPlaying) {
+            isPlaying = false
+            previewPipeline?.pause()
+            stopProgressUpdates()
+            updatePlayPauseButton()
+        }
+
+        isExporting = true
+        updateExportButton()
+        updateMuteButton()
+        Toast.makeText(this, R.string.toast_exporting, Toast.LENGTH_SHORT).show()
+
+        Thread({
+            val result = runCatching {
+                VideoExporter(applicationContext).export(uri)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) {
+                    return@runOnUiThread
+                }
+                isExporting = false
+                updateExportButton()
+                updateMuteButton()
+                result.onSuccess { exportResult ->
+                    Toast.makeText(
+                        this,
+                        getString(R.string.toast_export_success, exportResult.displayPath),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }.onFailure { throwable ->
+                    Toast.makeText(
+                        this,
+                        getString(
+                            R.string.toast_export_failed,
+                            throwable.message ?: throwable.javaClass.simpleName
+                        ),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }, "VideoExport").start()
     }
 
     /**
@@ -326,6 +408,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
             thumbnailTrack.setThumbnails(emptyList())
             thumbnailTrack.setProgress(0f)
             displayedProgress = 0f
+            updateExportButton()
             renderInfoText()
             thumbnailTrack.post { loadThumbnails() }
         }
@@ -334,6 +417,8 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     override fun onAudioInfo(info: AudioInfo) {
         runOnUiThread {
             audioInfo = info
+            previewPipeline?.setMuted(isMuted)
+            updateMuteButton()
             renderInfoText()
         }
     }

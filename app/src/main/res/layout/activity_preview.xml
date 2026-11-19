@@ -87,6 +87,30 @@
             android:textSize="13sp" />
 
         <Button
+            android:id="@+id/muteButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:enabled="false"
+            android:minWidth="0dp"
+            android:text="@string/btn_mute"
+            android:textAllCaps="false"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/exportButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:enabled="false"
+            android:minWidth="0dp"
+            android:text="@string/btn_export"
+            android:textAllCaps="false"
+            android:textSize="12sp" />
+
+        <Button
             android:id="@+id/loopButton"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
@@ -94,7 +118,7 @@
             android:layout_weight="1"
             android:text="@string/btn_loop_on"
             android:textAllCaps="false"
-            android:textSize="13sp" />
+            android:textSize="12sp" />
     </LinearLayout>
 
 </LinearLayout>

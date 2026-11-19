@@ -102,6 +102,10 @@ class PreviewPipeline(
         videoDecoder?.resume()
     }
 
+    fun setMuted(muted: Boolean) {
+        audioPlayer?.setMuted(muted)
+    }
+
     fun seekTo(positionUs: Long) {
         val audio = audioPlayer
         if (audio != null) {

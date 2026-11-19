@@ -62,6 +62,10 @@ class AudioPlayer(
     @Volatile
     private var isEnded = false
 
+    /** 静音只影响 AudioTrack 输出，不影响播放头和音画同步 */
+    @Volatile
+    private var isMuted = false
+
     /** 外部请求的 seek 位置；-1 表示没有请求 */
     @Volatile
     private var pendingSeekUs = -1L
@@ -163,6 +167,7 @@ class AudioPlayer(
         mediaCodec = codec
 
         audioTrack = createAudioTrack(sampleRate, channelCount, pcmEncoding)
+        applyMuted()
         val info = AudioInfo(
             mime = format.getString(MediaFormat.KEY_MIME) ?: "audio/unknown",
             sampleRate = sampleRate,
@@ -240,6 +245,19 @@ class AudioPlayer(
             }
         }
         Log.i(TAG, "音频恢复")
+    }
+
+    /** 静音：只把 AudioTrack 音量设为 0，播放头继续推进，音画同步不受影响。 */
+    fun setMuted(muted: Boolean) {
+        isMuted = muted
+        applyMuted()
+        Log.i(TAG, "音频静音：$muted")
+    }
+
+    private fun applyMuted() {
+        audioTrack?.let { track ->
+            runCatching { track.setVolume(if (isMuted) 0f else 1f) }
+        }
     }
 
     /** 请求 seek；实际执行在音频线程，保证 AudioTrack/codec 不跨线程操作。 */

@@ -14,6 +14,13 @@
     <string name="btn_replay">重播</string>
     <string name="btn_loop_on">循环：开</string>
     <string name="btn_loop_off">循环：关</string>
+    <string name="btn_mute">静音</string>
+    <string name="btn_unmute">取消静音</string>
+    <string name="btn_export">导出</string>
+    <string name="btn_exporting">导出中…</string>
+    <string name="toast_exporting">正在导出视频…</string>
+    <string name="toast_export_success">已导出到 %1$s</string>
+    <string name="toast_export_failed">导出失败：%1$s</string>
     <string name="toast_no_uri">没有拿到视频 URI，已退出预览</string>
 
     <!-- 顶部信息条：MIME / 尺寸 / 旋转 / 时长 / 解码器 -->
