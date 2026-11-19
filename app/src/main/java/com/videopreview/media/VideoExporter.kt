@@ -3,6 +3,7 @@ package com.videopreview.media
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
@@ -11,17 +12,24 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.videopreview.gl.EglCore
+import com.videopreview.gl.TextureRenderer
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * 视频导出：不解码、不重编码，直接把源文件的视频轨和音频轨
- * 通过 MediaExtractor + MediaMuxer 无损重新封装成 MP4。
+ * 静音导出：
  *
- * Android 10+ 写入 MediaStore 的 Movies/VideoPreview；
- * 低版本回退到应用外部目录。
+ * MediaExtractor 选视频轨
+ *   → MediaCodec 解码到 Surface ①
+ *   → SurfaceTexture / OpenGL
+ *   → MediaCodec H.264 编码器输入 Surface
+ *   → MediaMuxer 封装 MP4
+ *
+ * 导出结果只有视频，没有音频轨，所以是静音视频。
+ * 这不是 remux，而是重新编码。
  */
 class VideoExporter(private val context: Context) {
 
@@ -37,43 +45,91 @@ class VideoExporter(private val context: Context) {
         val tempFile = File(context.cacheDir, "export_$outputName")
 
         val extractor = MediaExtractor()
+        var decoder: MediaCodec? = null
+        var encoder: MediaCodec? = null
         var muxer: MediaMuxer? = null
+        var eglCore: EglCore? = null
+        var renderer: TextureRenderer? = null
+        var encoderEglSurface: android.opengl.EGLSurface? = null
         var pendingUri: Uri? = null
 
         try {
             extractor.setDataSource(context, sourceUri, null)
-
-            val videoTrackIndex = findTrack(extractor, "video/")
+            val videoTrackIndex = findVideoTrack(extractor)
                 ?: error("源文件没有视频轨")
-            val audioTrackIndex = findTrack(extractor, "audio/")
+            val sourceFormat = extractor.getTrackFormat(videoTrackIndex)
+            extractor.selectTrack(videoTrackIndex)
 
-            val videoFormat = extractor.getTrackFormat(videoTrackIndex)
-            val videoRotation = if (videoFormat.containsKey(MediaFormat.KEY_ROTATION)) {
-                videoFormat.getInteger(MediaFormat.KEY_ROTATION)
+            val sourceWidth = sourceFormat.getIntOrZero(MediaFormat.KEY_WIDTH)
+            val sourceHeight = sourceFormat.getIntOrZero(MediaFormat.KEY_HEIGHT)
+            if (sourceWidth <= 0 || sourceHeight <= 0) {
+                error("视频尺寸异常：${sourceWidth}x$sourceHeight")
+            }
+            val rotation = if (sourceFormat.containsKey(MediaFormat.KEY_ROTATION)) {
+                sourceFormat.getInteger(MediaFormat.KEY_ROTATION)
             } else {
                 0
             }
+            val displayWidth = if (rotation % 180 == 0) sourceWidth else sourceHeight
+            val displayHeight = if (rotation % 180 == 0) sourceHeight else sourceWidth
+            val outputWidth = (displayWidth / 2 * 2).coerceAtLeast(2)
+            val outputHeight = (displayHeight / 2 * 2).coerceAtLeast(2)
+            val frameRate = sourceFormat.getIntOrZero(MediaFormat.KEY_FRAME_RATE)
+                .takeIf { it in 15..60 } ?: 30
+
+            eglCore = EglCore().also { it.makeCurrentOffscreen() }
+            renderer = TextureRenderer(eglCore).also {
+                it.setVideoSize(sourceWidth, sourceHeight)
+                it.setRotation(rotation)
+            }
+
+            decoder = MediaCodec.createDecoderByType(
+                sourceFormat.getString(MediaFormat.KEY_MIME) ?: "video/avc"
+            ).also {
+                it.configure(sourceFormat, renderer.inputSurface, null, 0)
+                it.start()
+            }
+
+            val encoderFormat = MediaFormat.createVideoFormat(
+                MediaFormat.MIMETYPE_VIDEO_AVC,
+                outputWidth,
+                outputHeight
+            ).apply {
+                setInteger(
+                    MediaFormat.KEY_BIT_RATE,
+                    (outputWidth * outputHeight * 4).coerceIn(2_000_000, 20_000_000)
+                )
+                setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+                setInteger(
+                    MediaFormat.KEY_COLOR_FORMAT,
+                    MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
+                )
+            }
+            encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            encoder.configure(
+                encoderFormat,
+                null,
+                null,
+                MediaCodec.CONFIGURE_FLAG_ENCODE
+            )
+            val encoderInputSurface = encoder.createInputSurface()
+            encoder.start()
+            encoderEglSurface = eglCore.createWindowSurface(encoderInputSurface)
 
             muxer = MediaMuxer(
                 tempFile.absolutePath,
                 MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
             )
-            if (videoRotation != 0) {
-                muxer.setOrientationHint(videoRotation)
-            }
 
-            val videoOutputTrack = muxer.addTrack(videoFormat)
-            val audioOutputTrack = if (audioTrackIndex != null) {
-                muxer.addTrack(extractor.getTrackFormat(audioTrackIndex))
-            } else {
-                null
-            }
-            muxer.start()
-
-            copyTrack(extractor, muxer, videoTrackIndex, videoOutputTrack)
-            if (audioTrackIndex != null && audioOutputTrack != null) {
-                copyTrack(extractor, muxer, audioTrackIndex, audioOutputTrack)
-            }
+            transcode(
+                extractor = extractor,
+                decoder = decoder,
+                encoder = encoder,
+                muxer = muxer,
+                renderer = renderer,
+                encoderEglSurface = encoderEglSurface
+            )
 
             muxer.stop()
             muxer.release()
@@ -89,52 +145,169 @@ class VideoExporter(private val context: Context) {
             throw exception
         } finally {
             runCatching { muxer?.release() }
+            runCatching { encoder?.stop() }
+            runCatching { encoder?.release() }
+            runCatching { decoder?.stop() }
+            runCatching { decoder?.release() }
+            runCatching { renderer?.release() }
+            encoderEglSurface?.let { surface ->
+                runCatching { eglCore?.releaseSurface(surface) }
+            }
+            runCatching { eglCore?.release() }
             runCatching { extractor.release() }
             runCatching { tempFile.delete() }
         }
     }
 
-    private fun findTrack(extractor: MediaExtractor, prefix: String): Int? {
+    private fun transcode(
+        extractor: MediaExtractor,
+        decoder: MediaCodec,
+        encoder: MediaCodec,
+        muxer: MediaMuxer,
+        renderer: TextureRenderer,
+        encoderEglSurface: android.opengl.EGLSurface,
+    ) {
+        val decoderInfo = MediaCodec.BufferInfo()
+        val encoderInfo = MediaCodec.BufferInfo()
+        var inputEnded = false
+        var decoderDone = false
+        var encoderDone = false
+        var muxerStarted = false
+        var outputTrack = -1
+
+        fun drainEncoder(endOfStream: Boolean) {
+            while (true) {
+                val index = encoder.dequeueOutputBuffer(encoderInfo, 10_000L)
+                when {
+                    index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        if (!muxerStarted) {
+                            outputTrack = muxer.addTrack(encoder.outputFormat)
+                            muxer.start()
+                            muxerStarted = true
+                        }
+                    }
+
+                    index == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                        if (!endOfStream) {
+                            return
+                        }
+                        Thread.sleep(5L)
+                    }
+
+                    index >= 0 -> {
+                        val buffer = encoder.getOutputBuffer(index)
+                        val isConfig =
+                            encoderInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                        if (buffer != null &&
+                            encoderInfo.size > 0 &&
+                            !isConfig &&
+                            muxerStarted
+                        ) {
+                            buffer.position(encoderInfo.offset)
+                            buffer.limit(encoderInfo.offset + encoderInfo.size)
+                            muxer.writeSampleData(outputTrack, buffer, encoderInfo)
+                        }
+                        encoder.releaseOutputBuffer(index, false)
+                        if (encoderInfo.flags and
+                            MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                        ) {
+                            encoderDone = true
+                            return
+                        }
+                    }
+                }
+            }
+        }
+
+        try {
+            while (!decoderDone || !encoderDone) {
+                if (!inputEnded) {
+                    val inputIndex = decoder.dequeueInputBuffer(10_000L)
+                    if (inputIndex >= 0) {
+                        val inputBuffer = decoder.getInputBuffer(inputIndex)
+                        if (inputBuffer == null) {
+                            inputEnded = true
+                        } else {
+                            inputBuffer.clear()
+                            val size = extractor.readSampleData(inputBuffer, 0)
+                            if (size < 0) {
+                                decoder.queueInputBuffer(
+                                    inputIndex,
+                                    0,
+                                    0,
+                                    0L,
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                                )
+                                inputEnded = true
+                            } else {
+                                decoder.queueInputBuffer(
+                                    inputIndex,
+                                    0,
+                                    size,
+                                    extractor.sampleTime,
+                                    0
+                                )
+                                extractor.advance()
+                            }
+                        }
+                    }
+                }
+
+                if (!decoderDone) {
+                    when (val outputIndex = decoder.dequeueOutputBuffer(decoderInfo, 10_000L)) {
+                        MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            val outputFormat = decoder.outputFormat
+                            val width = outputFormat.getIntOrZero(MediaFormat.KEY_WIDTH)
+                            val height = outputFormat.getIntOrZero(MediaFormat.KEY_HEIGHT)
+                            if (width > 0 && height > 0) {
+                                renderer.setVideoSize(width, height)
+                            }
+                        }
+
+                        MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
+
+                        else -> {
+                            if (outputIndex >= 0) {
+                                val isEnd = decoderInfo.flags and
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                                val hasFrame = decoderInfo.size > 0
+                                decoder.releaseOutputBuffer(outputIndex, hasFrame)
+                                if (hasFrame) {
+                                    renderer.drawFrame(encoderEglSurface)
+                                }
+                                if (isEnd) {
+                                    decoderDone = true
+                                    encoder.signalEndOfInputStream()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                drainEncoder(endOfStream = decoderDone)
+            }
+        } catch (exception: Throwable) {
+            throw exception
+        }
+    }
+
+    private fun findVideoTrack(extractor: MediaExtractor): Int? {
         for (index in 0 until extractor.trackCount) {
             val mime = extractor.getTrackFormat(index)
                 .getString(MediaFormat.KEY_MIME)
                 ?: continue
-            if (mime.startsWith(prefix)) {
+            if (mime.startsWith("video/")) {
                 return index
             }
         }
         return null
     }
 
-    private fun copyTrack(
-        extractor: MediaExtractor,
-        muxer: MediaMuxer,
-        inputTrack: Int,
-        outputTrack: Int,
-    ) {
-        extractor.selectTrack(inputTrack)
-        val buffer = java.nio.ByteBuffer.allocateDirect(4 * 1024 * 1024)
-        val info = MediaCodec.BufferInfo()
-
-        while (true) {
-            val size = extractor.readSampleData(buffer, 0)
-            if (size < 0) {
-                break
-            }
-            info.set(
-                0,
-                size,
-                extractor.sampleTime,
-                if (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
-                    MediaCodec.BUFFER_FLAG_KEY_FRAME
-                } else {
-                    0
-                }
-            )
-            muxer.writeSampleData(outputTrack, buffer, info)
-            extractor.advance()
+    private fun MediaFormat.getIntOrZero(key: String): Int {
+        if (!containsKey(key)) {
+            return 0
         }
-        extractor.unselectTrack(inputTrack)
+        return runCatching { getInteger(key) }.getOrDefault(0)
     }
 
     private fun publish(
