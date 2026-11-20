@@ -426,6 +426,7 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
             previewPipeline?.resume()
             startProgressUpdates()
         }
+        previewPipeline?.redrawPreview()
     }
 
     override fun onStop() {

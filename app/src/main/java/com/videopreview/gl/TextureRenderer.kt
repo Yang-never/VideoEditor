@@ -167,18 +167,36 @@ class TextureRenderer(private val eglCore: EglCore) {
     }
 
     fun drawFrame(windowSurface: EGLSurface, presentationTimeNs: Long?) {
+        renderFrame(windowSurface, updateTexture = true, presentationTimeNs)
+    }
+
+    /**
+     * 重新画最后一帧纹理，不调用 updateTexImage。
+     * 用于 App 从后台回来、SurfaceView 的缓冲被系统清空时恢复画面。
+     */
+    fun redrawLastFrame(windowSurface: EGLSurface) {
+        renderFrame(windowSurface, updateTexture = false, presentationTimeNs = null)
+    }
+
+    private fun renderFrame(
+        windowSurface: EGLSurface,
+        updateTexture: Boolean,
+        presentationTimeNs: Long?,
+    ) {
         val surfaceTexture = surfaceTexture ?: return
 
         eglCore.makeCurrent(windowSurface)
-        surfaceTexture.updateTexImage()
-        surfaceTexture.getTransformMatrix(textureMatrix)
+        if (updateTexture) {
+            surfaceTexture.updateTexImage()
+            surfaceTexture.getTransformMatrix(textureMatrix)
 
-        // 有些设备会把容器旋转写进 buffer transform，矩阵里已经带了旋转。
-        // m[1] / m[4] 是 90/270 的 sin 分量；m[0] < 0 用来覆盖 180。
-        textureMatrixHasRotation =
-            abs(textureMatrix[1]) > 0.1f ||
-                abs(textureMatrix[4]) > 0.1f ||
-                textureMatrix[0] < -0.1f
+            // 有些设备会把容器旋转写进 buffer transform，矩阵里已经带了旋转。
+            // m[1] / m[4] 是 90/270 的 sin 分量；m[0] < 0 用来覆盖 180。
+            textureMatrixHasRotation =
+                abs(textureMatrix[1]) > 0.1f ||
+                    abs(textureMatrix[4]) > 0.1f ||
+                    textureMatrix[0] < -0.1f
+        }
 
         val surfaceWidth = eglCore.querySurfaceWidth(windowSurface)
         val surfaceHeight = eglCore.querySurfaceHeight(windowSurface)

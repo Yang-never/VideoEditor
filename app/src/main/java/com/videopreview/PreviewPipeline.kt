@@ -307,6 +307,28 @@ class PreviewPipeline(
 
     // ------------------------------------------------------------ SurfaceView 生命周期
 
+    /** App 回到前台后重画最后一帧，恢复 SurfaceView 被系统清空的画面。 */
+    fun redrawPreview() {
+        renderHandler.post {
+            if (isReleased) {
+                return@post
+            }
+            val surface = windowSurface
+            val eglSurface = windowEglSurface
+            if (surface == null ||
+                !surface.isValid ||
+                eglSurface == EGL14.EGL_NO_SURFACE
+            ) {
+                return@post
+            }
+            runCatching {
+                textureRenderer?.redrawLastFrame(eglSurface)
+            }.onFailure {
+                Log.w(TAG, "重画最后一帧失败", it)
+            }
+        }
+    }
+
     override fun surfaceCreated(holder: SurfaceHolder) {
         windowSurface = holder.surface
         renderHandler.post {
@@ -365,6 +387,9 @@ class PreviewPipeline(
             val width = core.querySurfaceWidth(eglSurface)
             val height = core.querySurfaceHeight(eglSurface)
             Log.i(TAG, "窗口 EGLSurface 就绪：${width}x$height")
+
+            // Surface 重建后先重画最后一帧，避免后台回来时 SurfaceView 缓冲为空
+            textureRenderer?.redrawLastFrame(eglSurface)
         } catch (exception: Throwable) {
             Log.e(TAG, "创建窗口 EGLSurface 失败", exception)
             listener?.onPipelineError("创建窗口 EGLSurface 失败：${exception.message}")
