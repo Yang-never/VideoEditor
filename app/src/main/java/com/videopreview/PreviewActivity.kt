@@ -25,8 +25,10 @@ import com.videopreview.sdk.core.TimeRange
 import com.videopreview.sdk.editor.VideoEditor
 import com.videopreview.sdk.exporting.DefaultExportEngine
 import com.videopreview.sdk.preview.DefaultPreviewEngine
-import com.videopreview.sdk.thumbnail.ThumbnailLoader
+import com.videopreview.sdk.thumbnail.DefaultThumbnailEngine
+import com.videopreview.sdk.thumbnail.ThumbnailRequest
 import com.videopreview.sdk.thumbnail.ThumbnailTrackView
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
@@ -56,10 +58,11 @@ class PreviewActivity : AppCompatActivity() {
     private lateinit var loopButton: Button
     private lateinit var thumbnailTrack: ThumbnailTrackView
 
-    private var thumbnailLoader: ThumbnailLoader? = null
     private var editor: VideoEditor? = null
     private var displayName: String = ""
+    private var currentSource: MediaSource? = null
     private var currentMetadata: MediaMetadata? = null
+    private var thumbnailJob: Job? = null
     private var displayedProgress = 0f
     private var exportDialog: AlertDialog? = null
     private var exportProgressBar: ProgressBar? = null
@@ -82,11 +85,13 @@ class PreviewActivity : AppCompatActivity() {
         setupButtons()
 
         val uri = Uri.parse(uriString)
-        thumbnailLoader = ThumbnailLoader(this, uri)
+        val source = MediaSource(uri, displayName)
+        currentSource = source
 
         val editor = VideoEditor(
             previewEngine = DefaultPreviewEngine(this, surfaceView.holder),
             exportEngine = DefaultExportEngine(applicationContext),
+            thumbnailEngine = DefaultThumbnailEngine(applicationContext),
         )
         this.editor = editor
 
@@ -105,7 +110,7 @@ class PreviewActivity : AppCompatActivity() {
             }
         }
 
-        editor.attach(MediaSource(uri, displayName))
+        editor.attach(source)
     }
 
     private fun bindViews() {
@@ -265,7 +270,8 @@ class PreviewActivity : AppCompatActivity() {
     }
 
     private fun loadThumbnails(metadata: MediaMetadata) {
-        val loader = thumbnailLoader ?: return
+        val source = currentSource ?: return
+        val editor = editor ?: return
         val trackWidth = thumbnailTrack.width
         val trackHeight = thumbnailTrack.height
         if (metadata.durationUs <= 0L) {
@@ -275,19 +281,26 @@ class PreviewActivity : AppCompatActivity() {
             thumbnailTrack.post { loadThumbnails(metadata) }
             return
         }
-        loader.load(
-            durationUs = metadata.durationUs,
-            contentWidth = metadata.displayWidth,
-            contentHeight = metadata.displayHeight,
-            trackWidth = trackWidth,
-            trackHeight = trackHeight,
-        ) { bitmaps ->
-            runOnUiThread {
-                if (isFinishing || isDestroyed) {
-                    bitmaps.forEach { if (!it.isRecycled) it.recycle() }
-                } else {
-                    thumbnailTrack.setThumbnails(bitmaps)
-                }
+        thumbnailJob?.cancel()
+        editor.cancelThumbnails()
+        thumbnailJob = lifecycleScope.launch {
+            val frames = runCatching {
+                editor.loadThumbnails(
+                    ThumbnailRequest(
+                        source = source,
+                        durationUs = metadata.durationUs,
+                        contentWidth = metadata.displayWidth,
+                        contentHeight = metadata.displayHeight,
+                        trackWidthPx = trackWidth,
+                        trackHeightPx = trackHeight,
+                    )
+                )
+            }.getOrDefault(emptyList())
+            val bitmaps = frames.map { it.bitmap }
+            if (isFinishing || isDestroyed) {
+                bitmaps.forEach { if (!it.isRecycled) it.recycle() }
+            } else {
+                thumbnailTrack.setThumbnails(bitmaps)
             }
         }
     }
@@ -359,8 +372,9 @@ class PreviewActivity : AppCompatActivity() {
     override fun onDestroy() {
         Log.i(TAG, "onDestroy")
         dismissExportDialog()
-        thumbnailLoader?.release()
-        thumbnailLoader = null
+        thumbnailJob?.cancel()
+        thumbnailJob = null
+        editor?.cancelThumbnails()
         if (this::thumbnailTrack.isInitialized) {
             thumbnailTrack.release()
         }

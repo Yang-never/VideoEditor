@@ -12,6 +12,11 @@ import com.videopreview.sdk.plugin.EditorPlugin
 import com.videopreview.sdk.plugin.EditorPluginRegistry
 import com.videopreview.sdk.preview.PreviewEngine
 import com.videopreview.sdk.preview.PreviewEvent
+import com.videopreview.sdk.thumbnail.ThumbnailEngine
+import com.videopreview.sdk.thumbnail.ThumbnailFrame
+import com.videopreview.sdk.thumbnail.ThumbnailRequest
+import com.videopreview.sdk.trim.DefaultTrimController
+import com.videopreview.sdk.trim.TrimController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,6 +41,8 @@ class VideoEditor(
     val plugins: EditorPluginRegistry = EditorPluginRegistry(),
     private val previewEngine: PreviewEngine? = null,
     private val exportEngine: ExportEngine? = null,
+    private val thumbnailEngine: ThumbnailEngine? = null,
+    private val trimController: TrimController = DefaultTrimController(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableMessages = MutableSharedFlow<String>(extraBufferCapacity = 16)
@@ -46,6 +53,8 @@ class VideoEditor(
     init {
         previewEngine?.let { plugins.register(it) }
         exportEngine?.let { plugins.register(it) }
+        thumbnailEngine?.let { plugins.register(it) }
+        plugins.register(trimController)
 
         previewEngine?.events?.let { events ->
             scope.launch {
@@ -91,6 +100,9 @@ class VideoEditor(
     }
 
     fun dispatch(intent: EditorIntent) {
+        if (intent is EditorIntent.TrimChanged) {
+            trimController.setRange(intent.range)
+        }
         store.dispatch(intent)
     }
 
@@ -104,6 +116,14 @@ class VideoEditor(
 
     fun register(plugin: EditorPlugin) {
         plugins.register(plugin)
+    }
+
+    suspend fun loadThumbnails(request: ThumbnailRequest): List<ThumbnailFrame> {
+        return thumbnailEngine?.load(request) ?: emptyList()
+    }
+
+    fun cancelThumbnails() {
+        thumbnailEngine?.cancel()
     }
 
     fun unregister(pluginId: String): EditorPlugin? =
