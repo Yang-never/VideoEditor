@@ -24,6 +24,7 @@ import com.videopreview.sdk.core.MediaSource
 import com.videopreview.sdk.core.TimeRange
 import com.videopreview.sdk.editor.VideoEditor
 import com.videopreview.sdk.exporting.DefaultExportEngine
+import com.videopreview.sdk.importing.DefaultMediaImporter
 import com.videopreview.sdk.preview.DefaultPreviewEngine
 import com.videopreview.sdk.thumbnail.DefaultThumbnailEngine
 import com.videopreview.sdk.thumbnail.ThumbnailRequest
@@ -94,6 +95,7 @@ class PreviewActivity : AppCompatActivity() {
             thumbnailEngine = DefaultThumbnailEngine(applicationContext),
         )
         this.editor = editor
+        editor.register(DefaultMediaImporter(applicationContext))
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
