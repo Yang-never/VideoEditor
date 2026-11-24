@@ -3,7 +3,6 @@ package com.videopreview.gl
 import android.graphics.SurfaceTexture
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
-import android.opengl.GLES20
 import android.opengl.GLES30
 import android.util.Log
 import android.view.Surface
@@ -189,9 +188,9 @@ class TextureRenderer(private val eglCore: EglCore) {
         }
 
         // 先清黑整个窗口，后面没画到的区域就是黑边
-        GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight)
-        GLES20.glClearColor(0.0f, 0.0f, 0.0f, 1.0f)
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
+        GLES30.glClearColor(0.0f, 0.0f, 0.0f, 1.0f)
+        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
 
         // 按“旋转后的视频宽高”算一个居中的、保持比例的矩形
         val contentWidth = if (rotationSteps % 2 == 0) videoWidth else videoHeight
@@ -206,7 +205,7 @@ class TextureRenderer(private val eglCore: EglCore) {
             val left = (surfaceWidth - drawWidth) / 2
             val bottom = (surfaceHeight - drawHeight) / 2
 
-            GLES20.glViewport(left, bottom, drawWidth, drawHeight)
+            GLES30.glViewport(left, bottom, drawWidth, drawHeight)
 
             if (drawWidth != lastDrawWidth || drawHeight != lastDrawHeight) {
                 lastDrawWidth = drawWidth
@@ -246,16 +245,16 @@ class TextureRenderer(private val eglCore: EglCore) {
             }
 
         val bufferIds = IntArray(1)
-        GLES20.glGenBuffers(1, bufferIds, 0)
+        GLES30.glGenBuffers(1, bufferIds, 0)
         vertexBufferId = bufferIds[0]
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vertexBufferId)
-        GLES20.glBufferData(
-            GLES20.GL_ARRAY_BUFFER,
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vertexBufferId)
+        GLES30.glBufferData(
+            GLES30.GL_ARRAY_BUFFER,
             QUAD_VERTICES.size * 4,
             vertexBuffer,
-            GLES20.GL_STATIC_DRAW
+            GLES30.GL_STATIC_DRAW
         )
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
 
         // VAO 记录顶点属性指针和 VBO 绑定；之后每帧只 bind VAO + draw
         val vertexArrayIds = IntArray(1)
@@ -263,54 +262,54 @@ class TextureRenderer(private val eglCore: EglCore) {
         vertexArrayId = vertexArrayIds[0]
         GLES30.glBindVertexArray(vertexArrayId)
 
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vertexBufferId)
-        GLES20.glEnableVertexAttribArray(0)
-        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, VERTEX_STRIDE_BYTES, 0)
-        GLES20.glEnableVertexAttribArray(1)
-        GLES20.glVertexAttribPointer(1, 2, GLES20.GL_FLOAT, false, VERTEX_STRIDE_BYTES, 8)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vertexBufferId)
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, VERTEX_STRIDE_BYTES, 0)
+        GLES30.glEnableVertexAttribArray(1)
+        GLES30.glVertexAttribPointer(1, 2, GLES30.GL_FLOAT, false, VERTEX_STRIDE_BYTES, 8)
 
         GLES30.glBindVertexArray(0)
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
     }
 
     private fun buildProgram(): Int {
-        val vertexShader = compileShader(GLES20.GL_VERTEX_SHADER, VERTEX_SHADER)
-        val fragmentShader = compileShader(GLES20.GL_FRAGMENT_SHADER, FRAGMENT_SHADER)
+        val vertexShader = compileShader(GLES30.GL_VERTEX_SHADER, VERTEX_SHADER)
+        val fragmentShader = compileShader(GLES30.GL_FRAGMENT_SHADER, FRAGMENT_SHADER)
 
-        val program = GLES20.glCreateProgram()
-        GLES20.glAttachShader(program, vertexShader)
-        GLES20.glAttachShader(program, fragmentShader)
+        val program = GLES30.glCreateProgram()
+        GLES30.glAttachShader(program, vertexShader)
+        GLES30.glAttachShader(program, fragmentShader)
         // 顶点属性位置由 shader 里的 layout(location = 0/1) 指定
-        GLES20.glLinkProgram(program)
+        GLES30.glLinkProgram(program)
 
         val linkStatus = IntArray(1)
-        GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, linkStatus, 0)
-        if (linkStatus[0] != GLES20.GL_TRUE) {
-            val programLog = GLES20.glGetProgramInfoLog(program)
-            GLES20.glDeleteProgram(program)
+        GLES30.glGetProgramiv(program, GLES30.GL_LINK_STATUS, linkStatus, 0)
+        if (linkStatus[0] != GLES30.GL_TRUE) {
+            val programLog = GLES30.glGetProgramInfoLog(program)
+            GLES30.glDeleteProgram(program)
             throw RuntimeException("着色器链接失败：$programLog")
         }
 
-        GLES20.glDeleteShader(vertexShader)
-        GLES20.glDeleteShader(fragmentShader)
+        GLES30.glDeleteShader(vertexShader)
+        GLES30.glDeleteShader(fragmentShader)
 
-        textureMatrixLocation = GLES20.glGetUniformLocation(program, "uTextureMatrix")
-        rotationLocation = GLES20.glGetUniformLocation(program, "uRotation")
-        textureLocation = GLES20.glGetUniformLocation(program, "sTexture")
+        textureMatrixLocation = GLES30.glGetUniformLocation(program, "uTextureMatrix")
+        rotationLocation = GLES30.glGetUniformLocation(program, "uRotation")
+        textureLocation = GLES30.glGetUniformLocation(program, "sTexture")
         return program
     }
 
     private fun compileShader(shaderType: Int, source: String): Int {
-        val shader = GLES20.glCreateShader(shaderType)
-        GLES20.glShaderSource(shader, source)
-        GLES20.glCompileShader(shader)
+        val shader = GLES30.glCreateShader(shaderType)
+        GLES30.glShaderSource(shader, source)
+        GLES30.glCompileShader(shader)
 
         val compileStatus = IntArray(1)
-        GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, compileStatus, 0)
-        if (compileStatus[0] != GLES20.GL_TRUE) {
-            val shaderLog = GLES20.glGetShaderInfoLog(shader)
-            GLES20.glDeleteShader(shader)
-            val shaderName = if (shaderType == GLES20.GL_VERTEX_SHADER) "顶点" else "片元"
+        GLES30.glGetShaderiv(shader, GLES30.GL_COMPILE_STATUS, compileStatus, 0)
+        if (compileStatus[0] != GLES30.GL_TRUE) {
+            val shaderLog = GLES30.glGetShaderInfoLog(shader)
+            GLES30.glDeleteShader(shader)
+            val shaderName = if (shaderType == GLES30.GL_VERTEX_SHADER) "顶点" else "片元"
             throw RuntimeException("${shaderName}着色器编译失败：$shaderLog\n$source")
         }
         return shader
@@ -318,50 +317,50 @@ class TextureRenderer(private val eglCore: EglCore) {
 
     private fun createExternalTexture(): Int {
         val textureIds = IntArray(1)
-        GLES20.glGenTextures(1, textureIds, 0)
+        GLES30.glGenTextures(1, textureIds, 0)
         val textureId = textureIds[0]
 
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
-        GLES20.glTexParameteri(
+        GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
+        GLES30.glTexParameteri(
             GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
-            GLES20.GL_TEXTURE_WRAP_S,
-            GLES20.GL_CLAMP_TO_EDGE
+            GLES30.GL_TEXTURE_WRAP_S,
+            GLES30.GL_CLAMP_TO_EDGE
         )
-        GLES20.glTexParameteri(
+        GLES30.glTexParameteri(
             GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
-            GLES20.GL_TEXTURE_WRAP_T,
-            GLES20.GL_CLAMP_TO_EDGE
+            GLES30.GL_TEXTURE_WRAP_T,
+            GLES30.GL_CLAMP_TO_EDGE
         )
-        GLES20.glTexParameteri(
+        GLES30.glTexParameteri(
             GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
-            GLES20.GL_TEXTURE_MIN_FILTER,
-            GLES20.GL_LINEAR
+            GLES30.GL_TEXTURE_MIN_FILTER,
+            GLES30.GL_LINEAR
         )
-        GLES20.glTexParameteri(
+        GLES30.glTexParameteri(
             GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
-            GLES20.GL_TEXTURE_MAG_FILTER,
-            GLES20.GL_LINEAR
+            GLES30.GL_TEXTURE_MAG_FILTER,
+            GLES30.GL_LINEAR
         )
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
+        GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
         return textureId
     }
 
     private fun drawQuad() {
-        GLES20.glUseProgram(program)
+        GLES30.glUseProgram(program)
 
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
-        GLES20.glUniform1i(textureLocation, 0)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
+        GLES30.glUniform1i(textureLocation, 0)
 
-        GLES20.glUniformMatrix4fv(textureMatrixLocation, 1, false, textureMatrix, 0)
+        GLES30.glUniformMatrix4fv(textureMatrixLocation, 1, false, textureMatrix, 0)
         val uvRotation = if (textureMatrixHasRotation) 0 else rotationSteps
-        GLES20.glUniform1i(rotationLocation, uvRotation)
+        GLES30.glUniform1i(rotationLocation, uvRotation)
 
         // VAO 里已经记好 VBO 和属性指针，绑定即可画
         GLES30.glBindVertexArray(vertexArrayId)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, VERTEX_COUNT)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, VERTEX_COUNT)
         GLES30.glBindVertexArray(0)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
+        GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
     }
 
     /** 由 PreviewPipeline 在“解码器已停”之后调用，且上下文已经 current 在 pbuffer。 */
@@ -382,7 +381,7 @@ class TextureRenderer(private val eglCore: EglCore) {
         surfaceTexture = null
 
         if (program != 0) {
-            GLES20.glDeleteProgram(program)
+            GLES30.glDeleteProgram(program)
             program = 0
         }
         if (vertexArrayId != 0) {
@@ -390,11 +389,11 @@ class TextureRenderer(private val eglCore: EglCore) {
             vertexArrayId = 0
         }
         if (vertexBufferId != 0) {
-            GLES20.glDeleteBuffers(1, intArrayOf(vertexBufferId), 0)
+            GLES30.glDeleteBuffers(1, intArrayOf(vertexBufferId), 0)
             vertexBufferId = 0
         }
         if (textureId != 0) {
-            GLES20.glDeleteTextures(1, intArrayOf(textureId), 0)
+            GLES30.glDeleteTextures(1, intArrayOf(textureId), 0)
             textureId = 0
         }
         Log.i(TAG, "渲染器已释放")
