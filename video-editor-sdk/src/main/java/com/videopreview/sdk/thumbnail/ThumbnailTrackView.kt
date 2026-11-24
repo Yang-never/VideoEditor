@@ -13,7 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import androidx.core.content.ContextCompat
-import com.videopreview.R
+import com.videopreview.sdk.R
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min

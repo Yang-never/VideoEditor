@@ -9,4 +9,4 @@
 /captures
 .externalNativeBuild
 .cxx
-local.properties
+local.properties/video-editor-sdk/build

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="track_background">#CC111111</color>
+    <color name="track_cursor">#FFFF5252</color>
+    <color name="track_text">#AAFFFFFF</color>
+</resources>

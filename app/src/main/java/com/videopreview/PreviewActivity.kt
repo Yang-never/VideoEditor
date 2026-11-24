@@ -266,11 +266,11 @@ class PreviewActivity : AppCompatActivity() {
 
     private fun loadThumbnails(metadata: MediaMetadata) {
         val loader = thumbnailLoader ?: return
+        val trackWidth = thumbnailTrack.width
+        val trackHeight = thumbnailTrack.height
         if (metadata.durationUs <= 0L) {
             return
         }
-        val trackWidth = thumbnailTrack.width
-        val trackHeight = thumbnailTrack.height
         if (trackWidth <= 0 || trackHeight <= 0) {
             thumbnailTrack.post { loadThumbnails(metadata) }
             return
