@@ -382,5 +382,7 @@ consumer proguard
 
 ```text
 分支：video+clip
-阶段 1 进行中
+阶段 1：已完成（SDK 包 / MVI / 模型 / 接口 / 架构文档）
+阶段 2：已完成（引擎实现迁入 sdk 包，构建与真机播放/导出通过）
+阶段 3：进行中（PreviewActivity MVI 化）
 ```
