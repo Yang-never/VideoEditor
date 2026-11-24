@@ -385,5 +385,7 @@ consumer proguard
 阶段 1：已完成（SDK 包 / MVI / 模型 / 接口 / 架构文档）
 阶段 2：已完成（引擎实现迁入 sdk 包）
 阶段 3：已完成（PreviewActivity 只作为 VideoEditor 宿主）
-阶段 4：进行中（AAR 模块化与 maven-publish）
+阶段 4：已完成 AAR 模块与 maven-publish；
+        默认导入/缩略图/裁剪插件适配器留到阶段 5
+阶段 5：进行中（插件适配 + 最终全量回归）
 ```
