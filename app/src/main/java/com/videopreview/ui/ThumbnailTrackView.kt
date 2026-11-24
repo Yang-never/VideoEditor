@@ -3,6 +3,7 @@ package com.videopreview.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
@@ -36,14 +37,46 @@ class ThumbnailTrackView @JvmOverloads constructor(
     private var thumbnails: List<Bitmap> = emptyList()
     private var durationUs: Long = 0L
     private var progress: Float = 0f
+    private var selectionStart: Float = 0f
+    private var selectionEnd: Float = 1f
     private var onSeekListener: ((progress: Float, isFinal: Boolean) -> Unit)? = null
+    private var onTrimChangedListener: ((start: Float, end: Float, isFinal: Boolean) -> Unit)? = null
     private var downX: Float = 0f
     private var isDragging: Boolean = false
+    private var dragMode: DragMode = DragMode.NONE
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+    private enum class DragMode {
+        NONE,
+        CURSOR,
+        TRIM_LEFT,
+        TRIM_RIGHT,
+    }
 
     private val gapPx = resources.getDimensionPixelSize(R.dimen.thumbnail_gap)
     private val cursorWidthPx = resources.getDimensionPixelSize(R.dimen.thumbnail_cursor_width)
     private val cursorRadiusPx = resources.getDimensionPixelSize(R.dimen.thumbnail_cursor_radius)
+
+    private val density = resources.displayMetrics.density
+    private val trimTouchRadiusPx = 20f * density
+    private val trimStrokeWidthPx = 3f * density
+    private val trimHandleWidthPx = 8f * density
+    private val trimHandleHeightPx = 30f * density
+    private val trimMinGap = 0.02f
+
+    private val trimBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.YELLOW
+        style = Paint.Style.STROKE
+        strokeWidth = trimStrokeWidthPx
+    }
+    private val trimHandlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.YELLOW
+        style = Paint.Style.FILL
+    }
+    private val trimMaskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x66000000
+        style = Paint.Style.FILL
+    }
 
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -75,6 +108,23 @@ class ThumbnailTrackView @JvmOverloads constructor(
     fun setOnSeekListener(listener: ((Float, Boolean) -> Unit)?) {
         onSeekListener = listener
     }
+
+    fun setOnTrimChangedListener(listener: ((Float, Float, Boolean) -> Unit)?) {
+        onTrimChangedListener = listener
+    }
+
+    /** 设置黄色导出区间，start/end 为 0..1。 */
+    fun setSelection(start: Float, end: Float) {
+        val safeStart = start.coerceIn(0f, 1f)
+        val safeEnd = end.coerceIn(0f, 1f)
+        selectionStart = min(safeStart, safeEnd - trimMinGap).coerceAtLeast(0f)
+        selectionEnd = max(safeEnd, selectionStart + trimMinGap).coerceAtMost(1f)
+        invalidate()
+    }
+
+    fun selectionStart(): Float = selectionStart
+
+    fun selectionEnd(): Float = selectionEnd
 
     fun setDurationUs(durationUs: Long) {
         this.durationUs = durationUs.coerceAtLeast(0L)
@@ -108,6 +158,7 @@ class ThumbnailTrackView @JvmOverloads constructor(
         stripCache?.recycle()
         stripCache = null
         onSeekListener = null
+        onTrimChangedListener = null
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -130,7 +181,45 @@ class ThumbnailTrackView @JvmOverloads constructor(
                 canvas.drawBitmap(cache, 0f, 0f, null)
             }
         }
+        drawTrimSelection(canvas)
         drawCursor(canvas)
+    }
+
+    private fun drawTrimSelection(canvas: Canvas) {
+        if (width <= 0 || height <= 0) {
+            return
+        }
+        val startX = selectionStart * width
+        val endX = selectionEnd * width
+        val top = trimStrokeWidthPx / 2f
+        val bottom = height - trimStrokeWidthPx / 2f
+
+        // 区间外压暗，突出黄色导出区间
+        canvas.drawRect(0f, 0f, startX, height.toFloat(), trimMaskPaint)
+        canvas.drawRect(endX, 0f, width.toFloat(), height.toFloat(), trimMaskPaint)
+
+        // 黄色边框：上下横线 + 左右竖线
+        canvas.drawLine(startX, top, endX, top, trimBorderPaint)
+        canvas.drawLine(startX, bottom, endX, bottom, trimBorderPaint)
+        canvas.drawLine(startX, top, startX, bottom, trimBorderPaint)
+        canvas.drawLine(endX, top, endX, bottom, trimBorderPaint)
+
+        // 左右拖动把手
+        drawTrimHandle(canvas, startX)
+        drawTrimHandle(canvas, endX)
+    }
+
+    private fun drawTrimHandle(canvas: Canvas, centerX: Float) {
+        val halfWidth = trimHandleWidthPx / 2f
+        val halfHeight = min(trimHandleHeightPx, height.toFloat()) / 2f
+        val centerY = height / 2f
+        val rect = RectF(
+            centerX - halfWidth,
+            centerY - halfHeight,
+            centerX + halfWidth,
+            centerY + halfHeight
+        )
+        canvas.drawRoundRect(rect, halfWidth, halfWidth, trimHandlePaint)
     }
 
     private fun rebuildStripCache() {
@@ -211,8 +300,14 @@ class ThumbnailTrackView @JvmOverloads constructor(
                 parent?.requestDisallowInterceptTouchEvent(true)
                 downX = event.x
                 isDragging = false
-                updateProgressFromX(event.x)
-                onSeekListener?.invoke(progress, false)
+                dragMode = hitTrimHandle(event.x)
+                if (dragMode == DragMode.CURSOR) {
+                    updateProgressFromX(event.x)
+                    onSeekListener?.invoke(progress, false)
+                } else {
+                    updateTrimFromX(event.x, dragMode == DragMode.TRIM_LEFT)
+                    onTrimChangedListener?.invoke(selectionStart, selectionEnd, false)
+                }
                 return true
             }
 
@@ -221,12 +316,24 @@ class ThumbnailTrackView @JvmOverloads constructor(
                 if (abs(event.x - downX) > touchSlop) {
                     isDragging = true
                 }
-                updateProgressFromX(event.x)
-                onSeekListener?.invoke(progress, false)
+                if (dragMode == DragMode.TRIM_LEFT || dragMode == DragMode.TRIM_RIGHT) {
+                    updateTrimFromX(event.x, dragMode == DragMode.TRIM_LEFT)
+                    onTrimChangedListener?.invoke(selectionStart, selectionEnd, false)
+                } else {
+                    updateProgressFromX(event.x)
+                    onSeekListener?.invoke(progress, false)
+                }
                 return true
             }
 
             MotionEvent.ACTION_UP -> {
+                if (dragMode == DragMode.TRIM_LEFT || dragMode == DragMode.TRIM_RIGHT) {
+                    updateTrimFromX(event.x, dragMode == DragMode.TRIM_LEFT)
+                    onTrimChangedListener?.invoke(selectionStart, selectionEnd, true)
+                    performClick()
+                    return true
+                }
+
                 if (isDragging || thumbnails.isEmpty()) {
                     updateProgressFromX(event.x)
                 } else {
@@ -240,11 +347,41 @@ class ThumbnailTrackView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                onSeekListener?.invoke(progress, true)
+                if (dragMode == DragMode.TRIM_LEFT || dragMode == DragMode.TRIM_RIGHT) {
+                    onTrimChangedListener?.invoke(selectionStart, selectionEnd, true)
+                } else {
+                    onSeekListener?.invoke(progress, true)
+                }
                 return true
             }
         }
         return super.onTouchEvent(event)
+    }
+
+    private fun hitTrimHandle(x: Float): DragMode {
+        if (width <= 0) {
+            return DragMode.CURSOR
+        }
+        val leftX = selectionStart * width
+        val rightX = selectionEnd * width
+        return when {
+            abs(x - leftX) <= trimTouchRadiusPx -> DragMode.TRIM_LEFT
+            abs(x - rightX) <= trimTouchRadiusPx -> DragMode.TRIM_RIGHT
+            else -> DragMode.CURSOR
+        }
+    }
+
+    private fun updateTrimFromX(x: Float, movingLeft: Boolean) {
+        if (width <= 0) {
+            return
+        }
+        val position = (x / width).coerceIn(0f, 1f)
+        if (movingLeft) {
+            selectionStart = position.coerceIn(0f, selectionEnd - trimMinGap)
+        } else {
+            selectionEnd = position.coerceIn(selectionStart + trimMinGap, 1f)
+        }
+        invalidate()
     }
 
     private fun snapToNearestThumbnail(x: Float) {

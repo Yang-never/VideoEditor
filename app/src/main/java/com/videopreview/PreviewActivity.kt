@@ -58,6 +58,8 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
     private var displayName: String = ""
     private var isMuted = false
     private var isExporting = false
+    private var trimStartProgress = 0f
+    private var trimEndProgress = 1f
     private var exportDialog: AlertDialog? = null
     private var exportProgressBar: ProgressBar? = null
     private var exportProgressText: TextView? = null
@@ -123,6 +125,10 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
         thumbnailTrack = findViewById(R.id.thumbnailTrack)
         thumbnailTrack.setOnSeekListener { progress, isFinal ->
             onSeekRequested(progress, isFinal)
+        }
+        thumbnailTrack.setOnTrimChangedListener { start, end, _ ->
+            trimStartProgress = start
+            trimEndProgress = end
         }
 
         errorText.visibility = View.GONE
@@ -212,11 +218,14 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
 
         Thread({
             val result = runCatching {
+                val durationUs = videoInfo?.durationUs ?: 0L
+                val trimStartUs = (durationUs * trimStartProgress).toLong()
+                val trimEndUs = (durationUs * trimEndProgress).toLong()
                 VideoExporter(applicationContext).export(
                     sourceUri = uri,
                     muteAudio = isMuted,
-                    trimStartUs = 0L,
-                    trimEndUs = videoInfo?.durationUs ?: Long.MAX_VALUE,
+                    trimStartUs = trimStartUs,
+                    trimEndUs = trimEndUs,
                     onProgress = { percent ->
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
@@ -459,6 +468,9 @@ class PreviewActivity : AppCompatActivity(), PreviewPipeline.Listener {
             thumbnailTrack.setDurationUs(info.durationUs)
             thumbnailTrack.setThumbnails(emptyList())
             thumbnailTrack.setProgress(0f)
+            thumbnailTrack.setSelection(0f, 1f)
+            trimStartProgress = 0f
+            trimEndProgress = 1f
             displayedProgress = 0f
             updateExportButton()
             renderInfoText()
