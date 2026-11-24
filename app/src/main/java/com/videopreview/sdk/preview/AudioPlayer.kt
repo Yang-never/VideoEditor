@@ -1,4 +1,4 @@
-package com.videopreview.media
+package com.videopreview.sdk.preview
 
 import android.content.Context
 import android.content.res.AssetFileDescriptor
@@ -11,6 +11,8 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.util.Log
+import com.videopreview.sdk.core.AudioInfo
+import com.videopreview.sdk.core.PlaybackClock
 import kotlin.math.max
 
 /**

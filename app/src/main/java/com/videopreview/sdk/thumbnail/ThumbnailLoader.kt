@@ -1,4 +1,4 @@
-package com.videopreview.media
+package com.videopreview.sdk.thumbnail
 
 import android.content.Context
 import android.graphics.Bitmap

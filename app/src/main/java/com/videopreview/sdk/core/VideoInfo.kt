@@ -1,4 +1,4 @@
-package com.videopreview.media
+package com.videopreview.sdk.core
 
 /**
  * 职责：纯数据类，描述一路视频轨的“静态信息”，供 UI 顶部信息条显示。

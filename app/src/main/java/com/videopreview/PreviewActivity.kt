@@ -14,11 +14,12 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import com.videopreview.media.AudioInfo
-import com.videopreview.media.ThumbnailLoader
-import com.videopreview.media.VideoExporter
-import com.videopreview.media.VideoInfo
-import com.videopreview.ui.ThumbnailTrackView
+import com.videopreview.sdk.core.AudioInfo
+import com.videopreview.sdk.thumbnail.ThumbnailLoader
+import com.videopreview.sdk.exporting.VideoExporter
+import com.videopreview.sdk.core.VideoInfo
+import com.videopreview.sdk.preview.PreviewPipeline
+import com.videopreview.sdk.thumbnail.ThumbnailTrackView
 import java.util.Locale
 
 /**

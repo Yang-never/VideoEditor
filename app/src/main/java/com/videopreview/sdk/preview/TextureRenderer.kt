@@ -1,4 +1,4 @@
-package com.videopreview.gl
+package com.videopreview.sdk.preview
 
 import android.graphics.SurfaceTexture
 import android.opengl.EGLSurface

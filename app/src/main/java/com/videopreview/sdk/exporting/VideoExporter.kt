@@ -1,4 +1,4 @@
-package com.videopreview.media
+package com.videopreview.sdk.exporting
 
 import android.content.ContentValues
 import android.content.Context
@@ -12,8 +12,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import com.videopreview.gl.EglCore
-import com.videopreview.gl.TextureRenderer
+import com.videopreview.sdk.preview.EglCore
+import com.videopreview.sdk.preview.TextureRenderer
 import java.io.File
 import java.nio.ByteBuffer
 import java.text.SimpleDateFormat

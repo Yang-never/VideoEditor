@@ -1,4 +1,4 @@
-package com.videopreview.media
+package com.videopreview.sdk.core
 
 /**
  * 视频同步用的时钟。

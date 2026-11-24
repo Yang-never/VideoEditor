@@ -1,4 +1,4 @@
-package com.videopreview.media
+package com.videopreview.sdk.core
 
 /** 音频轨的静态信息，用于界面显示。 */
 data class AudioInfo(

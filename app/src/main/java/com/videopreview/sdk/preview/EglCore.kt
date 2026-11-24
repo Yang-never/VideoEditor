@@ -1,4 +1,4 @@
-package com.videopreview.gl
+package com.videopreview.sdk.preview
 
 import android.opengl.EGL14
 import android.opengl.EGLConfig

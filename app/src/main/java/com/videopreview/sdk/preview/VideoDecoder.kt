@@ -1,4 +1,4 @@
-package com.videopreview.media
+package com.videopreview.sdk.preview
 
 import android.content.Context
 import android.content.res.AssetFileDescriptor
@@ -11,6 +11,8 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import android.view.Surface
+import com.videopreview.sdk.core.PlaybackClock
+import com.videopreview.sdk.core.VideoInfo
 import kotlin.math.abs
 
 /**
