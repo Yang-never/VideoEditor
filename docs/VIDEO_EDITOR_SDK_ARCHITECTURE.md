@@ -383,6 +383,7 @@ consumer proguard
 ```text
 分支：video+clip
 阶段 1：已完成（SDK 包 / MVI / 模型 / 接口 / 架构文档）
-阶段 2：已完成（引擎实现迁入 sdk 包，构建与真机播放/导出通过）
-阶段 3：进行中（PreviewActivity MVI 化）
+阶段 2：已完成（引擎实现迁入 sdk 包）
+阶段 3：已完成（PreviewActivity 只作为 VideoEditor 宿主）
+阶段 4：进行中（AAR 模块化与 maven-publish）
 ```
