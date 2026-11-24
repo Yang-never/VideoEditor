@@ -81,16 +81,22 @@ object EditorReducer {
                     state = state.copy(
                         playback = state.playback.copy(
                             positionUs = position,
+                            isPlaying = false,
                             isEnded = false,
                         ),
                     ),
-                    effects = listOf(
-                        if (intent.isFinal) {
-                            EditorEffect.SeekTo(position)
-                        } else {
-                            EditorEffect.ScrubTo(position)
+                    effects = buildList {
+                        if (state.playback.isPlaying) {
+                            add(EditorEffect.Pause)
                         }
-                    ),
+                        add(
+                            if (intent.isFinal) {
+                                EditorEffect.SeekTo(position)
+                            } else {
+                                EditorEffect.ScrubTo(position)
+                            }
+                        )
+                    },
                 )
             }
 
@@ -140,16 +146,22 @@ object EditorReducer {
                 } else {
                     Result(
                         state = state.copy(
+                            playback = state.playback.copy(isPlaying = false),
                             export = ExportState.Preparing,
                             error = null,
                         ),
-                        effects = listOf(
-                            EditorEffect.StartExport(
-                                source = source,
-                                trim = state.trim,
-                                muted = state.playback.isMuted,
+                        effects = buildList {
+                            if (state.playback.isPlaying) {
+                                add(EditorEffect.Pause)
+                            }
+                            add(
+                                EditorEffect.StartExport(
+                                    source = source,
+                                    trim = state.trim,
+                                    muted = state.playback.isMuted,
+                                )
                             )
-                        ),
+                        },
                     )
                 }
             }
