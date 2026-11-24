@@ -1,0 +1,32 @@
+package com.videopreview.sdk.preview
+
+import com.videopreview.sdk.core.MediaMetadata
+import com.videopreview.sdk.core.MediaSource
+import com.videopreview.sdk.plugin.EditorPlugin
+import kotlinx.coroutines.flow.Flow
+
+sealed interface PreviewEvent {
+    data class MetadataReady(val metadata: MediaMetadata) : PreviewEvent
+    data class Position(val positionUs: Long) : PreviewEvent
+    data class FirstFrame(val source: MediaSource) : PreviewEvent
+    data class Ended(val source: MediaSource) : PreviewEvent
+    data class Error(val message: String, val cause: Throwable? = null) : PreviewEvent
+}
+
+/**
+ * 预览/播放引擎。
+ *
+ * attach 后由实现方管理 Surface、解码、音频和主时钟；
+ * SDK 上层只通过事件和命令交互。
+ */
+interface PreviewEngine : EditorPlugin {
+    val events: Flow<PreviewEvent>
+    fun attach(source: MediaSource)
+    fun play()
+    fun pause()
+    fun seekTo(positionUs: Long)
+    fun scrubTo(positionUs: Long)
+    fun setMuted(muted: Boolean)
+    fun setLooping(enabled: Boolean)
+    fun release()
+}
