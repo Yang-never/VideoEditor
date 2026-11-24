@@ -44,6 +44,9 @@ class VideoEditor(
     private var source: MediaSource? = null
 
     init {
+        previewEngine?.let { plugins.register(it) }
+        exportEngine?.let { plugins.register(it) }
+
         previewEngine?.events?.let { events ->
             scope.launch {
                 events.collect { event ->
