@@ -5,7 +5,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.view.LayoutInflater
-import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -26,9 +25,10 @@ import com.videopreview.sdk.editor.VideoEditor
 import com.videopreview.sdk.exporting.DefaultExportEngine
 import com.videopreview.sdk.importing.DefaultMediaImporter
 import com.videopreview.sdk.preview.DefaultPreviewEngine
+import com.videopreview.sdk.preview.VideoPreviewView
 import com.videopreview.sdk.thumbnail.DefaultThumbnailEngine
 import com.videopreview.sdk.thumbnail.ThumbnailRequest
-import com.videopreview.sdk.thumbnail.ThumbnailTrackView
+import com.videopreview.ui.ThumbnailTrackView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -50,7 +50,7 @@ class PreviewActivity : AppCompatActivity() {
         const val EXTRA_VIDEO_NAME = "extra_video_name"
     }
 
-    private lateinit var surfaceView: SurfaceView
+    private lateinit var surfaceView: VideoPreviewView
     private lateinit var infoText: TextView
     private lateinit var errorText: TextView
     private lateinit var playPauseButton: Button
