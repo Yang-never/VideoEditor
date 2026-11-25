@@ -41,9 +41,9 @@ com.videopreview.sdk
 ├── preview/              预览、播放、音画同步
 │   ├── PreviewEngine.kt
 │   ├── PreviewEvent.kt
-│   └── PreviewConfig.kt
+│   └── VideoPreviewView.kt
 │
-├── thumbnail/            缩略图与轨道
+├── thumbnail/            缩略图数据能力（不包含 UI View）
 │   ├── ThumbnailEngine.kt
 │   ├── ThumbnailRequest.kt
 │   └── ThumbnailFrame.kt
@@ -64,6 +64,19 @@ com.videopreview.sdk
 │
 └── editor/               门面
     └── VideoEditor.kt
+```
+
+### UI 边界
+
+```text
+SDK 只保留视频预览 View：
+    com.videopreview.sdk.preview.VideoPreviewView : SurfaceView
+
+其他自定义 View 不进入 SDK：
+    com.videopreview.ui.ThumbnailTrackView
+
+缩略图 SDK 只提供 ThumbnailEngine / ThumbnailFrame 数据能力，
+不提供轨道 View、游标 View、按钮等宿主 UI。
 ```
 
 ---
