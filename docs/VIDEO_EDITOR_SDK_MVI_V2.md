@@ -299,11 +299,17 @@ editor.register(CustomExportEngine())
 
 ```kotlin
 interface EditorFeature : EditorPlugin {
+    val state: StateFlow<out EditorFeatureState>?
+        get() = null
+
     fun attach(host: EditorHost) = Unit
     fun detach() = Unit
     fun handle(intent: EditorIntent.Feature): Boolean = false
 }
 ```
+
+`EditorFeatureState` 是标记接口，具体状态类型由 Feature 定义；
+Feature 的 UI 可以直接收集自己的 `state`，不污染核心 `EditorState`。
 
 ```kotlin
 interface EditorHost {

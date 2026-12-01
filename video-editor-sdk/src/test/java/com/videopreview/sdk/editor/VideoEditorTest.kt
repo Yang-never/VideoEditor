@@ -101,6 +101,28 @@ class VideoEditorTest {
     }
 
     @Test
+    fun registerReplacesPreviewEngineForSubsequentCommands() = runTest(dispatcher) {
+        val first = FakePreviewEngine()
+        val second = FakePreviewEngine()
+        val editor = VideoEditor(
+            previewEngine = first,
+            exportEngine = FakeExportEngine(),
+            initialState = EditorState(
+                metadata = MediaMetadata(durationUs = 1_000_000L),
+            ),
+        )
+
+        editor.register(second)
+        editor.dispatch(EditorIntent.ToggleMute)
+        advanceUntilIdle()
+
+        assertEquals(true, second.muted)
+        assertEquals(null, first.muted)
+
+        editor.release()
+    }
+
+    @Test
     fun renderEffectIsSharedByPreviewAndExport() = runTest(dispatcher) {
         val preview = FakePreviewEngine()
         val export = FakeExportEngine()
