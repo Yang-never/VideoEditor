@@ -1,0 +1,149 @@
+package com.videopreview.sdk.editor
+
+import com.videopreview.sdk.core.EditorIntent
+import com.videopreview.sdk.core.EditorState
+import com.videopreview.sdk.core.MediaMetadata
+import com.videopreview.sdk.exporting.ExportEngine
+import com.videopreview.sdk.exporting.ExportEvent
+import com.videopreview.sdk.exporting.ExportRequest
+import com.videopreview.sdk.plugin.EditorFeature
+import com.videopreview.sdk.plugin.EditorHost
+import com.videopreview.sdk.preview.PreviewEngine
+import com.videopreview.sdk.preview.PreviewEvent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class VideoEditorTest {
+
+    private val dispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun toggleMuteUpdatesStateAndExecutesEffect() = runTest(dispatcher) {
+        val preview = FakePreviewEngine()
+        val editor = VideoEditor(
+            previewEngine = preview,
+            exportEngine = FakeExportEngine(),
+            initialState = EditorState(
+                metadata = MediaMetadata(durationUs = 1_000_000L),
+            ),
+        )
+
+        editor.dispatch(EditorIntent.ToggleMute)
+        advanceUntilIdle()
+
+        assertTrue(editor.state.value.playback.isMuted)
+        assertEquals(true, preview.muted)
+
+        editor.release()
+    }
+
+    @Test
+    fun togglePlayExecutesPreviewCommand() = runTest(dispatcher) {
+        val preview = FakePreviewEngine()
+        val editor = VideoEditor(
+            previewEngine = preview,
+            exportEngine = FakeExportEngine(),
+            initialState = EditorState(
+                metadata = MediaMetadata(durationUs = 1_000_000L),
+            ),
+        )
+
+        editor.dispatch(EditorIntent.TogglePlay)
+        advanceUntilIdle()
+
+        assertTrue(editor.state.value.playback.isPlaying)
+        assertEquals(true, preview.playing)
+
+        editor.release()
+    }
+
+    @Test
+    fun featureIntentIsRoutedBeforeReducer() = runTest(dispatcher) {
+        val feature = FakeFeature()
+        val editor = VideoEditor(
+            previewEngine = FakePreviewEngine(),
+            exportEngine = FakeExportEngine(),
+        )
+
+        editor.register(feature)
+        editor.dispatch(EditorIntent.Feature("fake-feature", "payload"))
+        advanceUntilIdle()
+
+        assertTrue(feature.attached)
+        assertTrue(feature.handled)
+        assertEquals(EditorState(), editor.state.value)
+
+        editor.release()
+    }
+
+    private class FakePreviewEngine : PreviewEngine {
+        override val id: String = "fake-preview"
+        private val mutableEvents = MutableSharedFlow<PreviewEvent>(extraBufferCapacity = 8)
+        override val events: Flow<PreviewEvent> = mutableEvents
+
+        var muted: Boolean? = null
+        var playing: Boolean = false
+
+        override fun attach(source: com.videopreview.sdk.core.MediaSource) = Unit
+        override fun play() {
+            playing = true
+        }
+
+        override fun pause() {
+            playing = false
+        }
+
+        override fun seekTo(positionUs: Long) = Unit
+        override fun scrubTo(positionUs: Long) = Unit
+        override fun setMuted(muted: Boolean) {
+            this.muted = muted
+        }
+
+        override fun setLooping(enabled: Boolean) = Unit
+        override fun release() = Unit
+    }
+
+    private class FakeExportEngine : ExportEngine {
+        override val id: String = "fake-export"
+        override fun export(request: ExportRequest): Flow<ExportEvent> = emptyFlow()
+        override fun cancel() = Unit
+    }
+
+    private class FakeFeature : EditorFeature {
+        override val id: String = "fake-feature"
+
+        var attached = false
+        var handled = false
+
+        override fun attach(host: EditorHost) {
+            attached = true
+        }
+
+        override fun handle(intent: EditorIntent.Feature): Boolean {
+            handled = true
+            return true
+        }
+    }
+}
