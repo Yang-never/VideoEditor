@@ -10,6 +10,8 @@ import com.videopreview.sdk.plugin.EditorFeature
 import com.videopreview.sdk.plugin.EditorHost
 import com.videopreview.sdk.preview.PreviewEngine
 import com.videopreview.sdk.preview.PreviewEvent
+import com.videopreview.sdk.render.RenderEffect
+import com.videopreview.sdk.render.RenderFrame
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -98,6 +100,32 @@ class VideoEditorTest {
         editor.release()
     }
 
+    @Test
+    fun renderEffectIsSharedByPreviewAndExport() = runTest(dispatcher) {
+        val preview = FakePreviewEngine()
+        val export = FakeExportEngine()
+        val editor = VideoEditor(
+            previewEngine = preview,
+            exportEngine = export,
+        )
+
+        val effect = FakeRenderEffect()
+        editor.register(effect)
+        advanceUntilIdle()
+
+        assertEquals(listOf(effect), preview.renderEffects)
+        assertEquals(listOf(effect), export.renderEffects)
+
+        editor.unregister(effect.id)
+        advanceUntilIdle()
+
+        assertTrue(preview.renderEffects.isEmpty())
+        assertTrue(export.renderEffects.isEmpty())
+        assertTrue(effect.released)
+
+        editor.release()
+    }
+
     private class FakePreviewEngine : PreviewEngine {
         override val id: String = "fake-preview"
         private val mutableEvents = MutableSharedFlow<PreviewEvent>(extraBufferCapacity = 8)
@@ -105,6 +133,7 @@ class VideoEditorTest {
 
         var muted: Boolean? = null
         var playing: Boolean = false
+        val renderEffects = mutableListOf<RenderEffect>()
 
         override fun attach(source: com.videopreview.sdk.core.MediaSource) = Unit
         override fun play() {
@@ -122,13 +151,36 @@ class VideoEditorTest {
         }
 
         override fun setLooping(enabled: Boolean) = Unit
+        override fun setRenderEffects(effects: List<RenderEffect>) {
+            renderEffects.clear()
+            renderEffects.addAll(effects)
+        }
+
         override fun release() = Unit
     }
 
     private class FakeExportEngine : ExportEngine {
         override val id: String = "fake-export"
+        val renderEffects = mutableListOf<RenderEffect>()
+
+        override fun setRenderEffects(effects: List<RenderEffect>) {
+            renderEffects.clear()
+            renderEffects.addAll(effects)
+        }
+
         override fun export(request: ExportRequest): Flow<ExportEvent> = emptyFlow()
         override fun cancel() = Unit
+    }
+
+    private class FakeRenderEffect : RenderEffect {
+        override val id: String = "fake-render"
+        var released = false
+
+        override fun apply(frame: RenderFrame): RenderFrame = frame
+
+        override fun release() {
+            released = true
+        }
     }
 
     private class FakeFeature : EditorFeature {
