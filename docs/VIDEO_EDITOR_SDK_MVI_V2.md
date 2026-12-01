@@ -500,6 +500,7 @@ Feature 通过 EditorHost.dispatch 回写核心
 ```text
 :app:assembleDebug               BUILD SUCCESSFUL
 :video-editor-sdk:assembleRelease BUILD SUCCESSFUL
+:video-editor-sdk:testDebugUnitTest BUILD SUCCESSFUL
 :video-editor-sdk:publishToMavenLocal BUILD SUCCESSFUL
 app 改用 mavenLocal AAR 依赖后构建 BUILD SUCCESSFUL
 ```
