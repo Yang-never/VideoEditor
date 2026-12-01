@@ -2,12 +2,15 @@ package com.videopreview.sdk.editor
 
 import com.videopreview.sdk.core.EditorEffect
 import com.videopreview.sdk.core.EditorIntent
-import com.videopreview.sdk.core.EditorStore
+import com.videopreview.sdk.core.EditorReducer
+import com.videopreview.sdk.core.EditorState
 import com.videopreview.sdk.core.MediaSource
 import com.videopreview.sdk.exporting.ExportConfig
 import com.videopreview.sdk.exporting.ExportEngine
 import com.videopreview.sdk.exporting.ExportEvent
 import com.videopreview.sdk.exporting.ExportRequest
+import com.videopreview.sdk.plugin.EditorFeature
+import com.videopreview.sdk.plugin.EditorHost
 import com.videopreview.sdk.plugin.EditorPlugin
 import com.videopreview.sdk.plugin.EditorPluginRegistry
 import com.videopreview.sdk.preview.PreviewEngine
@@ -15,95 +18,108 @@ import com.videopreview.sdk.preview.PreviewEvent
 import com.videopreview.sdk.thumbnail.ThumbnailEngine
 import com.videopreview.sdk.thumbnail.ThumbnailFrame
 import com.videopreview.sdk.thumbnail.ThumbnailRequest
-import com.videopreview.sdk.trim.DefaultTrimController
-import com.videopreview.sdk.trim.TrimController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * SDK 门面：组合 MVI Store 与默认/自定义引擎。
+ * SDK 唯一门面。
  *
- * 宿主只需要：
- * - editor.attach(source)
- * - editor.dispatch(intent)
- * - collect(editor.store.state)
- * - collect(editor.messages)
- * - editor.pausePreview()/resumePreview()/release()
+ * 数据流：
+ * Host/Activity
+ *   -> dispatch(Intent)
+ *   -> EditorReducer
+ *   -> StateFlow + 内部命令队列
+ *   -> Preview/Export Engine
+ *   -> Engine Event
+ *   -> dispatch(Intent)
+ *
+ * 不再有 EditorStore + VideoEditor 两层转发。
  */
 class VideoEditor(
-    val store: EditorStore = EditorStore(),
-    val plugins: EditorPluginRegistry = EditorPluginRegistry(),
-    private val previewEngine: PreviewEngine? = null,
-    private val exportEngine: ExportEngine? = null,
-    private val thumbnailEngine: ThumbnailEngine? = null,
-    private val trimController: TrimController = DefaultTrimController(),
-) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val mutableMessages = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    override val plugins: EditorPluginRegistry = EditorPluginRegistry(),
+    previewEngine: PreviewEngine? = null,
+    exportEngine: ExportEngine? = null,
+    thumbnailEngine: ThumbnailEngine? = null,
+    initialState: EditorState = EditorState(),
+) : EditorHost {
+
+    private val mutableState = MutableStateFlow(initialState)
+    override val state: StateFlow<EditorState> = mutableState.asStateFlow()
+
+    private val mutableMessages = MutableSharedFlow<String>(
+        extraBufferCapacity = 16,
+    )
     val messages: SharedFlow<String> = mutableMessages.asSharedFlow()
 
+    private val previewEngine: PreviewEngine? =
+        previewEngine ?: plugins.find(PreviewEngine::class.java)
+    private val exportEngine: ExportEngine? =
+        exportEngine ?: plugins.find(ExportEngine::class.java)
+    private val thumbnailEngine: ThumbnailEngine? =
+        thumbnailEngine ?: plugins.find(ThumbnailEngine::class.java)
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val commandQueue = Channel<EditorEffect>(Channel.UNLIMITED)
+
     private var source: MediaSource? = null
+    private var exportJob: Job? = null
 
     init {
-        previewEngine?.let { plugins.register(it) }
-        exportEngine?.let { plugins.register(it) }
-        thumbnailEngine?.let { plugins.register(it) }
-        plugins.register(trimController)
+        this.previewEngine?.let { plugins.register(it) }
+        this.exportEngine?.let { plugins.register(it) }
+        this.thumbnailEngine?.let { plugins.register(it) }
 
-        previewEngine?.events?.let { events ->
+        // 允许宿主先往 registry 里放 Feature，再创建 VideoEditor。
+        plugins.all(EditorFeature::class.java).forEach { it.attach(this) }
+
+        this.previewEngine?.events?.let { events ->
             scope.launch {
-                events.collect { event ->
-                    when (event) {
-                        is PreviewEvent.MetadataReady -> {
-                            val currentSource = source
-                            if (currentSource != null) {
-                                store.dispatch(
-                                    EditorIntent.MediaLoaded(currentSource, event.metadata)
-                                )
-                            }
-                        }
-
-                        is PreviewEvent.Position -> {
-                            store.dispatch(EditorIntent.PositionChanged(event.positionUs))
-                        }
-
-                        is PreviewEvent.Ended -> {
-                            store.dispatch(EditorIntent.PlaybackEnded(true))
-                        }
-
-                        is PreviewEvent.Error -> {
-                            store.dispatch(EditorIntent.Error(event.message))
-                        }
-
-                        is PreviewEvent.FirstFrame -> Unit
-                    }
-                }
+                events.collect { event -> onPreviewEvent(event) }
             }
         }
 
         scope.launch {
-            store.effects.collect { effect ->
+            for (effect in commandQueue) {
                 executeEffect(effect)
             }
+        }
+    }
+
+    /** 单入口：状态同步更新，命令异步串行执行。 */
+    @Synchronized
+    override fun dispatch(intent: EditorIntent) {
+        if (intent is EditorIntent.Feature) {
+            val feature = plugins.find(
+                EditorFeature::class.java,
+                intent.featureId,
+            )
+            if (feature?.handle(intent) == true) {
+                return
+            }
+        }
+
+        val result = EditorReducer.reduce(mutableState.value, intent)
+        mutableState.value = result.state
+
+        result.effects.forEach { effect ->
+            commandQueue.trySend(effect)
         }
     }
 
     fun attach(mediaSource: MediaSource) {
         source = mediaSource
         previewEngine?.attach(mediaSource)
-    }
-
-    fun dispatch(intent: EditorIntent) {
-        if (intent is EditorIntent.TrimChanged) {
-            trimController.setRange(intent.range)
-        }
-        store.dispatch(intent)
     }
 
     fun pausePreview() {
@@ -116,6 +132,17 @@ class VideoEditor(
 
     fun register(plugin: EditorPlugin) {
         plugins.register(plugin)
+        if (plugin is EditorFeature) {
+            plugin.attach(this)
+        }
+    }
+
+    fun unregister(pluginId: String): EditorPlugin? {
+        val plugin = plugins.unregister(pluginId)
+        if (plugin is EditorFeature) {
+            plugin.detach()
+        }
+        return plugin
     }
 
     suspend fun loadThumbnails(request: ThumbnailRequest): List<ThumbnailFrame> {
@@ -126,13 +153,46 @@ class VideoEditor(
         thumbnailEngine?.cancel()
     }
 
-    fun unregister(pluginId: String): EditorPlugin? =
-        plugins.unregister(pluginId)
+    override fun postMessage(message: String) {
+        scope.launch {
+            mutableMessages.emit(message)
+        }
+    }
 
     fun release() {
+        exportJob?.cancel()
+        exportJob = null
+        commandQueue.close()
+        plugins.all(EditorFeature::class.java).forEach { it.detach() }
         previewEngine?.release()
         exportEngine?.cancel()
         scope.cancel()
+    }
+
+    private fun onPreviewEvent(event: PreviewEvent) {
+        when (event) {
+            is PreviewEvent.MetadataReady -> {
+                source?.let { currentSource ->
+                    dispatch(
+                        EditorIntent.MediaLoaded(currentSource, event.metadata)
+                    )
+                }
+            }
+
+            is PreviewEvent.Position -> {
+                dispatch(EditorIntent.PositionChanged(event.positionUs))
+            }
+
+            is PreviewEvent.Ended -> {
+                dispatch(EditorIntent.PlaybackEnded(true))
+            }
+
+            is PreviewEvent.Error -> {
+                dispatch(EditorIntent.Error(event.message))
+            }
+
+            is PreviewEvent.FirstFrame -> Unit
+        }
     }
 
     private suspend fun executeEffect(effect: EditorEffect) {
@@ -144,30 +204,40 @@ class VideoEditor(
             is EditorEffect.SetMuted -> previewEngine?.setMuted(effect.muted)
             is EditorEffect.SetLooping -> previewEngine?.setLooping(effect.enabled)
             is EditorEffect.ShowMessage -> mutableMessages.emit(effect.message)
-            is EditorEffect.StartExport -> {
-                val engine = exportEngine ?: return
-                val mediaSource = source ?: return
-                val request = ExportRequest(
+            is EditorEffect.StartExport -> startExport(effect)
+        }
+    }
+
+    private fun startExport(effect: EditorEffect.StartExport) {
+        val engine = exportEngine ?: return
+        val mediaSource = source ?: return
+
+        exportJob?.cancel()
+        exportJob = scope.launch {
+            engine.export(
+                ExportRequest(
                     source = mediaSource,
                     range = effect.trim,
                     config = ExportConfig(muteAudio = effect.muted),
                 )
-                engine.export(request).collect { event ->
-                    when (event) {
-                        ExportEvent.Preparing -> Unit
-                        is ExportEvent.Progress -> {
-                            store.dispatch(EditorIntent.ExportProgress(event.percent))
-                        }
+            ).collect { event ->
+                when (event) {
+                    ExportEvent.Preparing -> Unit
+                    is ExportEvent.Progress -> {
+                        dispatch(EditorIntent.ExportProgress(event.percent))
+                    }
 
-                        is ExportEvent.Success -> {
-                            store.dispatch(
-                                EditorIntent.ExportSucceeded(event.uri, event.displayPath)
+                    is ExportEvent.Success -> {
+                        dispatch(
+                            EditorIntent.ExportSucceeded(
+                                event.uri,
+                                event.displayPath,
                             )
-                        }
+                        )
+                    }
 
-                        is ExportEvent.Failed -> {
-                            store.dispatch(EditorIntent.ExportFailed(event.message))
-                        }
+                    is ExportEvent.Failed -> {
+                        dispatch(EditorIntent.ExportFailed(event.message))
                     }
                 }
             }

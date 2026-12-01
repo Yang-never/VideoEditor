@@ -205,6 +205,8 @@ object EditorReducer {
             }
 
             EditorIntent.ClearError -> Result(state.copy(error = null))
+
+            is EditorIntent.Feature -> Result(state)
         }
     }
 }

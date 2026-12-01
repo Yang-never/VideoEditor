@@ -2,6 +2,7 @@ package com.videopreview.sdk.importing
 
 import com.videopreview.sdk.core.MediaMetadata
 import com.videopreview.sdk.core.MediaSource
+import com.videopreview.sdk.plugin.EditorCapability
 import com.videopreview.sdk.plugin.EditorPlugin
 
 data class ImportedMedia(
@@ -14,5 +15,8 @@ data class ImportedMedia(
  * Photo Picker / 权限 / ActivityResult 由宿主负责，SDK 不持有 Activity。
  */
 interface MediaImporter : EditorPlugin {
+    override val capabilities: Set<EditorCapability>
+        get() = setOf(EditorCapability.IMPORT)
+
     suspend fun load(source: MediaSource): ImportedMedia
 }

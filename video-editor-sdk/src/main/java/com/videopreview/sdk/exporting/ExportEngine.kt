@@ -3,6 +3,7 @@ package com.videopreview.sdk.exporting
 import android.net.Uri
 import com.videopreview.sdk.core.MediaSource
 import com.videopreview.sdk.core.TimeRange
+import com.videopreview.sdk.plugin.EditorCapability
 import com.videopreview.sdk.plugin.EditorPlugin
 import kotlinx.coroutines.flow.Flow
 
@@ -54,6 +55,9 @@ sealed interface ExportEvent {
 }
 
 interface ExportEngine : EditorPlugin {
+    override val capabilities: Set<EditorCapability>
+        get() = setOf(EditorCapability.EXPORT)
+
     fun export(request: ExportRequest): Flow<ExportEvent>
     fun cancel()
 }

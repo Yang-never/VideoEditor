@@ -99,7 +99,7 @@ class PreviewActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                editor.store.state.collect { state ->
+                editor.state.collect { state ->
                     renderState(state)
                 }
             }
@@ -359,7 +359,7 @@ class PreviewActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         Log.i(TAG, "onStart")
-        val state = editor?.store?.state?.value
+        val state = editor?.state?.value
         if (state?.playback?.isPlaying == true) {
             editor?.resumePreview()
         }

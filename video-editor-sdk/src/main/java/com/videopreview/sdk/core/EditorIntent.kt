@@ -29,6 +29,17 @@ sealed interface EditorIntent {
 
     data class Error(val message: String) : EditorIntent
     data object ClearError : EditorIntent
+
+    /**
+     * 扩展功能入口。
+     *
+     * 核心 reducer 不认识 payload，由对应 EditorFeature 消费；
+     * 这样滤镜/变换/遮罩/截屏/图片编辑等能力不需要修改 core。
+     */
+    data class Feature(
+        val featureId: String,
+        val payload: Any,
+    ) : EditorIntent
 }
 
 /** 由 VideoEditor 执行的副作用。 */

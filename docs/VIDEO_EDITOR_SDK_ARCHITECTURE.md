@@ -2,6 +2,9 @@
 
 > 分支：`video+clip`  
 > 目标：把当前 Demo 重构为可发布 AAR/JAR 的视频编辑 SDK，组件化、MVI、可插拔。
+>
+> V2 已移除 `EditorStore` 与 `TrimController`，当前架构以
+> [VIDEO_EDITOR_SDK_MVI_V2.md](VIDEO_EDITOR_SDK_MVI_V2.md) 为准；本文保留为演进记录。
 
 ---
 
