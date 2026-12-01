@@ -2,10 +2,18 @@ package com.videopreview.sdk.core
 
 import android.net.Uri
 
+/** 媒体类型；图片/LivePhoto 通过同一入口扩展。 */
+enum class MediaKind {
+    VIDEO,
+    IMAGE,
+    LIVE_PHOTO,
+}
+
 /** 导入后的媒体来源；只描述“选了什么”，不包含解码状态。 */
 data class MediaSource(
     val uri: Uri,
     val displayName: String = "",
+    val kind: MediaKind = MediaKind.VIDEO,
 )
 
 /**

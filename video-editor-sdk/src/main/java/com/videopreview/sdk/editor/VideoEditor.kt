@@ -1,5 +1,8 @@
 package com.videopreview.sdk.editor
 
+import com.videopreview.sdk.capture.CaptureEngine
+import com.videopreview.sdk.capture.CaptureRequest
+import com.videopreview.sdk.capture.CaptureResult
 import com.videopreview.sdk.core.EditorEffect
 import com.videopreview.sdk.core.EditorIntent
 import com.videopreview.sdk.core.EditorReducer
@@ -15,6 +18,7 @@ import com.videopreview.sdk.plugin.EditorPlugin
 import com.videopreview.sdk.plugin.EditorPluginRegistry
 import com.videopreview.sdk.preview.PreviewEngine
 import com.videopreview.sdk.preview.PreviewEvent
+import com.videopreview.sdk.render.RenderEffect
 import com.videopreview.sdk.thumbnail.ThumbnailEngine
 import com.videopreview.sdk.thumbnail.ThumbnailFrame
 import com.videopreview.sdk.thumbnail.ThumbnailRequest
@@ -70,6 +74,8 @@ class VideoEditor(
     private var thumbnailEngine: ThumbnailEngine? =
         thumbnailEngine ?: plugins.find(ThumbnailEngine::class.java)
 
+    private val renderEffects = mutableListOf<RenderEffect>()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val commandQueue = Channel<EditorEffect>(Channel.UNLIMITED)
 
@@ -84,6 +90,8 @@ class VideoEditor(
 
         // 允许宿主先往 registry 里放 Feature，再创建 VideoEditor。
         plugins.all(EditorFeature::class.java).forEach { it.attach(this) }
+        renderEffects.addAll(plugins.all(RenderEffect::class.java))
+        applyRenderEffects()
 
         scope.launch {
             for (effect in commandQueue) {
@@ -117,6 +125,7 @@ class VideoEditor(
         }
 
         source?.let { engine.attach(it) }
+        applyRenderEffects()
     }
 
     /** 单入口：状态同步更新，命令异步串行执行。 */
@@ -160,8 +169,15 @@ class VideoEditor(
             is PreviewEngine -> bindPreview(plugin)
             is ExportEngine -> exportEngine = plugin
             is ThumbnailEngine -> thumbnailEngine = plugin
+            is RenderEffect -> {
+                if (renderEffects.none { it.id == plugin.id }) {
+                    renderEffects.add(plugin)
+                }
+            }
             is EditorFeature -> plugin.attach(this)
         }
+
+        applyRenderEffects()
     }
 
     fun unregister(pluginId: String): EditorPlugin? {
@@ -189,6 +205,12 @@ class VideoEditor(
             is EditorFeature -> plugin.detach()
         }
 
+        if (plugin is RenderEffect) {
+            renderEffects.removeAll { it.id == plugin.id }
+            plugin.release()
+        }
+
+        applyRenderEffects()
         return plugin
     }
 
@@ -198,6 +220,22 @@ class VideoEditor(
 
     fun cancelThumbnails() {
         thumbnailEngine?.cancel()
+    }
+
+    suspend fun capture(request: CaptureRequest): CaptureResult? {
+        return plugins.find(CaptureEngine::class.java)?.capture(request)
+    }
+
+    fun cancelCapture() {
+        plugins.find(CaptureEngine::class.java)?.cancel()
+    }
+
+    private fun applyRenderEffects() {
+        val snapshot = renderEffects.sortedWith(
+            compareBy({ it.order }, { it.id })
+        )
+        previewEngine?.setRenderEffects(snapshot)
+        exportEngine?.setRenderEffects(snapshot)
     }
 
     override fun postMessage(message: String) {
@@ -213,6 +251,8 @@ class VideoEditor(
         exportJob = null
         commandQueue.close()
         plugins.all(EditorFeature::class.java).forEach { it.detach() }
+        renderEffects.forEach { it.release() }
+        renderEffects.clear()
         previewEngine?.release()
         exportEngine?.cancel()
         scope.cancel()

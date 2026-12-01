@@ -4,6 +4,7 @@ import com.videopreview.sdk.core.MediaMetadata
 import com.videopreview.sdk.core.MediaSource
 import com.videopreview.sdk.plugin.EditorCapability
 import com.videopreview.sdk.plugin.EditorPlugin
+import com.videopreview.sdk.render.RenderEffect
 import kotlinx.coroutines.flow.Flow
 
 sealed interface PreviewEvent {
@@ -32,5 +33,9 @@ interface PreviewEngine : EditorPlugin {
     fun scrubTo(positionUs: Long)
     fun setMuted(muted: Boolean)
     fun setLooping(enabled: Boolean)
+
+    /** 预览和导出共用同一组渲染效果；默认实现忽略。 */
+    fun setRenderEffects(effects: List<RenderEffect>) = Unit
+
     fun release()
 }

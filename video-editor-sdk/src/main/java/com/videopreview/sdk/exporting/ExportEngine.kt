@@ -5,6 +5,7 @@ import com.videopreview.sdk.core.MediaSource
 import com.videopreview.sdk.core.TimeRange
 import com.videopreview.sdk.plugin.EditorCapability
 import com.videopreview.sdk.plugin.EditorPlugin
+import com.videopreview.sdk.render.RenderEffect
 import kotlinx.coroutines.flow.Flow
 
 enum class VideoCodec {
@@ -57,6 +58,9 @@ sealed interface ExportEvent {
 interface ExportEngine : EditorPlugin {
     override val capabilities: Set<EditorCapability>
         get() = setOf(EditorCapability.EXPORT)
+
+    /** 与 PreviewEngine 共用同一组渲染效果；默认实现忽略。 */
+    fun setRenderEffects(effects: List<RenderEffect>) = Unit
 
     fun export(request: ExportRequest): Flow<ExportEvent>
     fun cancel()

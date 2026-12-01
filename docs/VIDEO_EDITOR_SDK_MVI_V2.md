@@ -108,6 +108,7 @@ com.videopreview.sdk
 ├── thumbnail
 ├── exporting
 ├── capture
+├── render
 └── trim（只保留 TimeRange 模型，无控制器）
 ```
 
@@ -366,10 +367,24 @@ Feature 不可以：
 
 ### 图片 / LivePhoto
 
+```kotlin
+enum class MediaKind {
+    VIDEO,
+    IMAGE,
+    LIVE_PHOTO,
+}
+
+data class MediaSource(
+    val uri: Uri,
+    val displayName: String,
+    val kind: MediaKind,
+)
+```
+
 ```text
 MediaImporter
     → 产出 MediaSource + MediaMetadata
-    → 增加 MediaKind/轨道信息
+    → MediaSource.kind 区分 VIDEO/IMAGE/LIVE_PHOTO
 Photo/LivePhoto Feature
     → 自己管理图片帧和动态部分
     → 通过 host.dispatch 驱动预览/导出
@@ -382,18 +397,32 @@ FilterFeature / AdjustmentFeature
     → EditorFeature
     → 接收 FeatureIntent
     → 修改自己的参数
-    → 通过 RenderEffect 端口作用到预览/导出
+    → 实现 RenderEffect
+    → 同一实例交给 PreviewEngine 和 ExportEngine
 ```
 
-渲染效果端口建议后续增加：
+SDK 已提供渲染参数契约：
 
-```text
-FrameEffect
-    ├── PreviewEffect
-    └── ExportEffect
+```kotlin
+interface RenderEffect : EditorPlugin {
+    val order: Int
+    fun apply(frame: RenderFrame): RenderFrame
+    fun release()
+}
 ```
 
-同一套参数同时给预览和导出，避免两套效果实现分叉。
+```kotlin
+data class RenderFrame(
+    val textureId: Int,
+    val width: Int,
+    val height: Int,
+    val ptsUs: Long,
+)
+```
+
+`PreviewEngine.setRenderEffects()` 与
+`ExportEngine.setRenderEffects()` 默认空实现；
+自定义引擎可以消费同一组效果，保证预览和导出一致。
 
 ### 缩放 / 变换 / 遮罩
 
