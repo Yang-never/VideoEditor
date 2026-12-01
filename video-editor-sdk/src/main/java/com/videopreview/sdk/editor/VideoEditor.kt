@@ -121,7 +121,17 @@ class VideoEditor(
 
         plugins.register(engine)
         previewEventsJob = scope.launch {
-            engine.events.collect { event -> onPreviewEvent(event) }
+            try {
+                engine.events.collect { event -> onPreviewEvent(event) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                dispatch(
+                    EditorIntent.Error(
+                        error.message ?: error.javaClass.simpleName
+                    )
+                )
+            }
         }
 
         source?.let { engine.attach(it) }
@@ -303,32 +313,42 @@ class VideoEditor(
 
         exportJob?.cancel()
         exportJob = scope.launch {
-            engine.export(
-                ExportRequest(
-                    source = mediaSource,
-                    range = effect.trim,
-                    config = ExportConfig(muteAudio = effect.muted),
-                )
-            ).collect { event ->
-                when (event) {
-                    ExportEvent.Preparing -> Unit
-                    is ExportEvent.Progress -> {
-                        dispatch(EditorIntent.ExportProgress(event.percent))
-                    }
+            try {
+                engine.export(
+                    ExportRequest(
+                        source = mediaSource,
+                        range = effect.trim,
+                        config = ExportConfig(muteAudio = effect.muted),
+                    )
+                ).collect { event ->
+                    when (event) {
+                        ExportEvent.Preparing -> Unit
+                        is ExportEvent.Progress -> {
+                            dispatch(EditorIntent.ExportProgress(event.percent))
+                        }
 
-                    is ExportEvent.Success -> {
-                        dispatch(
-                            EditorIntent.ExportSucceeded(
-                                event.uri,
-                                event.displayPath,
+                        is ExportEvent.Success -> {
+                            dispatch(
+                                EditorIntent.ExportSucceeded(
+                                    event.uri,
+                                    event.displayPath,
+                                )
                             )
-                        )
-                    }
+                        }
 
-                    is ExportEvent.Failed -> {
-                        dispatch(EditorIntent.ExportFailed(event.message))
+                        is ExportEvent.Failed -> {
+                            dispatch(EditorIntent.ExportFailed(event.message))
+                        }
                     }
                 }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                dispatch(
+                    EditorIntent.ExportFailed(
+                        error.message ?: error.javaClass.simpleName
+                    )
+                )
             }
         }
     }

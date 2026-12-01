@@ -126,6 +126,32 @@ class VideoEditorTest {
         editor.release()
     }
 
+    @Test
+    fun commandFailureBecomesStateErrorAndQueueSurvives() = runTest(dispatcher) {
+        val preview = FakePreviewEngine().apply { failOnMute = true }
+        val editor = VideoEditor(
+            previewEngine = preview,
+            exportEngine = FakeExportEngine(),
+            initialState = EditorState(
+                metadata = MediaMetadata(durationUs = 1_000_000L),
+            ),
+        )
+
+        editor.dispatch(EditorIntent.ToggleMute)
+        advanceUntilIdle()
+
+        assertTrue(editor.state.value.error != null)
+        assertTrue(preview.muted == null)
+
+        editor.dispatch(EditorIntent.TogglePlay)
+        advanceUntilIdle()
+
+        assertTrue(editor.state.value.playback.isPlaying)
+        assertEquals(true, preview.playing)
+
+        editor.release()
+    }
+
     private class FakePreviewEngine : PreviewEngine {
         override val id: String = "fake-preview"
         private val mutableEvents = MutableSharedFlow<PreviewEvent>(extraBufferCapacity = 8)
@@ -133,6 +159,7 @@ class VideoEditorTest {
 
         var muted: Boolean? = null
         var playing: Boolean = false
+        var failOnMute: Boolean = false
         val renderEffects = mutableListOf<RenderEffect>()
 
         override fun attach(source: com.videopreview.sdk.core.MediaSource) = Unit
@@ -147,6 +174,9 @@ class VideoEditorTest {
         override fun seekTo(positionUs: Long) = Unit
         override fun scrubTo(positionUs: Long) = Unit
         override fun setMuted(muted: Boolean) {
+            if (failOnMute) {
+                error("mute failure")
+            }
             this.muted = muted
         }
 
