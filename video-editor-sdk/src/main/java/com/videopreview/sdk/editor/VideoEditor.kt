@@ -18,6 +18,7 @@ import com.videopreview.sdk.preview.PreviewEvent
 import com.videopreview.sdk.thumbnail.ThumbnailEngine
 import com.videopreview.sdk.thumbnail.ThumbnailFrame
 import com.videopreview.sdk.thumbnail.ThumbnailRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -62,11 +63,11 @@ class VideoEditor(
     )
     val messages: SharedFlow<String> = mutableMessages.asSharedFlow()
 
-    private val previewEngine: PreviewEngine? =
+    private var previewEngine: PreviewEngine? =
         previewEngine ?: plugins.find(PreviewEngine::class.java)
-    private val exportEngine: ExportEngine? =
+    private var exportEngine: ExportEngine? =
         exportEngine ?: plugins.find(ExportEngine::class.java)
-    private val thumbnailEngine: ThumbnailEngine? =
+    private var thumbnailEngine: ThumbnailEngine? =
         thumbnailEngine ?: plugins.find(ThumbnailEngine::class.java)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -74,26 +75,48 @@ class VideoEditor(
 
     private var source: MediaSource? = null
     private var exportJob: Job? = null
+    private var previewEventsJob: Job? = null
 
     init {
-        this.previewEngine?.let { plugins.register(it) }
-        this.exportEngine?.let { plugins.register(it) }
-        this.thumbnailEngine?.let { plugins.register(it) }
+        bindPreview(previewEngine)
+        exportEngine?.let { plugins.register(it) }
+        thumbnailEngine?.let { plugins.register(it) }
 
         // 允许宿主先往 registry 里放 Feature，再创建 VideoEditor。
         plugins.all(EditorFeature::class.java).forEach { it.attach(this) }
 
-        this.previewEngine?.events?.let { events ->
-            scope.launch {
-                events.collect { event -> onPreviewEvent(event) }
-            }
-        }
-
         scope.launch {
             for (effect in commandQueue) {
-                executeEffect(effect)
+                try {
+                    executeEffect(effect)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (error: Throwable) {
+                    dispatch(
+                        EditorIntent.Error(
+                            error.message ?: error.javaClass.simpleName
+                        )
+                    )
+                }
             }
         }
+    }
+
+    private fun bindPreview(engine: PreviewEngine?) {
+        previewEventsJob?.cancel()
+        previewEngine = engine
+
+        if (engine == null) {
+            previewEventsJob = null
+            return
+        }
+
+        plugins.register(engine)
+        previewEventsJob = scope.launch {
+            engine.events.collect { event -> onPreviewEvent(event) }
+        }
+
+        source?.let { engine.attach(it) }
     }
 
     /** 单入口：状态同步更新，命令异步串行执行。 */
@@ -132,16 +155,40 @@ class VideoEditor(
 
     fun register(plugin: EditorPlugin) {
         plugins.register(plugin)
-        if (plugin is EditorFeature) {
-            plugin.attach(this)
+
+        when (plugin) {
+            is PreviewEngine -> bindPreview(plugin)
+            is ExportEngine -> exportEngine = plugin
+            is ThumbnailEngine -> thumbnailEngine = plugin
+            is EditorFeature -> plugin.attach(this)
         }
     }
 
     fun unregister(pluginId: String): EditorPlugin? {
         val plugin = plugins.unregister(pluginId)
-        if (plugin is EditorFeature) {
-            plugin.detach()
+
+        when (plugin) {
+            is PreviewEngine -> {
+                if (previewEngine === plugin) {
+                    bindPreview(plugins.find(PreviewEngine::class.java))
+                }
+            }
+
+            is ExportEngine -> {
+                if (exportEngine === plugin) {
+                    exportEngine = plugins.find(ExportEngine::class.java)
+                }
+            }
+
+            is ThumbnailEngine -> {
+                if (thumbnailEngine === plugin) {
+                    thumbnailEngine = plugins.find(ThumbnailEngine::class.java)
+                }
+            }
+
+            is EditorFeature -> plugin.detach()
         }
+
         return plugin
     }
 
@@ -160,6 +207,8 @@ class VideoEditor(
     }
 
     fun release() {
+        previewEventsJob?.cancel()
+        previewEventsJob = null
         exportJob?.cancel()
         exportJob = null
         commandQueue.close()

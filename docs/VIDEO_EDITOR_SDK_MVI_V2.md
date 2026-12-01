@@ -72,6 +72,16 @@ DefaultTrimController
 
 `TimeRange` 只存在于 `EditorState.trim`，不再有第二个裁剪状态。
 
+### 链路对比
+
+```text
+旧：Activity → VideoEditor → EditorStore → VideoEditor → Engine
+新：Activity → VideoEditor → Engine
+
+旧：Engine → VideoEditor → EditorStore → StateFlow → Activity
+新：Engine → VideoEditor → StateFlow → Activity
+```
+
 ---
 
 ## 3. 核心类
@@ -270,6 +280,18 @@ val editor = VideoEditor(
 editor.register(CustomExportEngine())
 ```
 
+运行时替换 PreviewEngine 时，`VideoEditor` 会：
+
+```text
+1. 取消旧 PreviewEngine 的事件收集
+2. 注册新引擎
+3. 订阅新引擎 events
+4. 如果已经 attach source，自动把当前 source 交给新引擎
+```
+
+因此组件是“注册表 + 当前绑定”的结构，但公开链路仍然只有一个
+`VideoEditor`，没有额外的 Store 转发层。
+
 ---
 
 ## 7. Feature 扩展协议
@@ -449,12 +471,21 @@ Feature 通过 EditorHost.dispatch 回写核心
 ```text
 :app:assembleDebug               BUILD SUCCESSFUL
 :video-editor-sdk:assembleRelease BUILD SUCCESSFUL
+:video-editor-sdk:publishToMavenLocal BUILD SUCCESSFUL
+app 改用 mavenLocal AAR 依赖后构建 BUILD SUCCESSFUL
+```
+
+AAR：
+
+```text
+video-editor-sdk/build/outputs/aar/video-editor-sdk-release.aar
+~232 KB
 ```
 
 真机验证：
 
 ```text
-本轮重构后 ADB 设备曾断开，未完成最终真机回归；
+本轮重构后当前没有检测到连接的 ADB 设备，未完成最终真机回归；
 需在设备恢复后复测预览、播放、拖动、裁剪导出、最近任务恢复。
 ```
 
