@@ -149,6 +149,28 @@ class VideoEditorTest {
     }
 
     @Test
+    fun renderEffectsAreOrderedByPriority() = runTest(dispatcher) {
+        val preview = FakePreviewEngine()
+        val export = FakeExportEngine()
+        val editor = VideoEditor(
+            previewEngine = preview,
+            exportEngine = export,
+        )
+
+        val later = FakeRenderEffect(id = "later", order = 20)
+        val earlier = FakeRenderEffect(id = "earlier", order = 10)
+
+        editor.register(later)
+        editor.register(earlier)
+        advanceUntilIdle()
+
+        assertEquals(listOf(earlier, later), preview.renderEffects)
+        assertEquals(listOf(earlier, later), export.renderEffects)
+
+        editor.release()
+    }
+
+    @Test
     fun commandFailureBecomesStateErrorAndQueueSurvives() = runTest(dispatcher) {
         val preview = FakePreviewEngine().apply { failOnMute = true }
         val editor = VideoEditor(
@@ -224,8 +246,10 @@ class VideoEditorTest {
         override fun cancel() = Unit
     }
 
-    private class FakeRenderEffect : RenderEffect {
-        override val id: String = "fake-render"
+    private class FakeRenderEffect(
+        override val id: String = "fake-render",
+        override val order: Int = 0,
+    ) : RenderEffect {
         var released = false
 
         override fun apply(frame: RenderFrame): RenderFrame = frame
