@@ -515,14 +515,35 @@ AAR：
 
 ```text
 video-editor-sdk/build/outputs/aar/video-editor-sdk-release.aar
-~232 KB
 ```
 
-真机验证：
+真机验证（Infinix X6878 / Android 17）：
 
 ```text
-本轮重构后当前没有检测到连接的 ADB 设备，未完成最终真机回归；
-需在设备恢复后复测预览、播放、拖动、裁剪导出、最近任务恢复。
+预览首帧正常
+缩略图加载正常
+黄色裁剪选区正常
+播放/暂停正常
+静音/取消静音正常
+最近任务恢复后画面/缩略图正常
+无 AndroidRuntime 崩溃
+```
+
+区间导出：
+
+```text
+静音导出  duration=1195ms  size=1,313,776
+有声导出  duration=1218ms  size=1,333,755
+```
+
+AAR 运行时验证：
+
+```text
+app 临时改为 mavenLocal AAR 依赖
+→ 安装成功
+→ 预览/导出正常
+→ 全时长导出 duration=2029ms
+→ 构建配置恢复为 project(":video-editor-sdk")
 ```
 
 ---
