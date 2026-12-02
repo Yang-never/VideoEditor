@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">视频预览（音画同步+缩略图）</string>
+    <string name="app_name">视频合成</string>
 
     <!-- 主页 -->
-    <string name="main_title">视频预览（音画同步 + 视频缩略图 + 静音导出）</string>
-    <string name="main_desc">MediaExtractor + MediaCodec + SurfaceView + AudioTrack 的零拷贝视频预览。\n\n视频用 ES3 + VAO 绘制，音频用 AudioTrack 播放，画面以音频播放头为主时钟做同步；底部缩略图轨道可以拖动游标 Seek，播放中会先暂停再 Seek。</string>
-    <string name="btn_pick_video">选择视频</string>
+    <string name="main_title">视频合成（双轨裁剪 + 合成导出）</string>
+    <string name="main_desc">使用 Google 原生 Photo Picker 选择最多两个视频。\n\n每个视频有独立的缩略图轨道和黄色裁剪区间；拖动左右黄色把手可以选择两段视频中的不同部分，点击“合成导出”后会按顺序重新编码并生成一个 MP4。</string>
+    <string name="btn_pick_video">选择视频（最多 2 个）</string>
 
     <!-- 预览页 -->
     <string name="preview_preparing">正在准备解码器…</string>
