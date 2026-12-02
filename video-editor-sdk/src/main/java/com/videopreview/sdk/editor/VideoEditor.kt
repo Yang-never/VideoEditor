@@ -5,8 +5,8 @@ import com.videopreview.sdk.capture.CaptureRequest
 import com.videopreview.sdk.capture.CaptureResult
 import com.videopreview.sdk.core.EditorEffect
 import com.videopreview.sdk.core.EditorIntent
-import com.videopreview.sdk.core.EditorReducer
 import com.videopreview.sdk.core.EditorState
+import com.videopreview.sdk.core.reduce
 import com.videopreview.sdk.core.MediaSource
 import com.videopreview.sdk.exporting.ExportConfig
 import com.videopreview.sdk.exporting.ExportEngine
@@ -43,7 +43,7 @@ import kotlinx.coroutines.launch
  * 数据流：
  * Host/Activity
  *   -> dispatch(Intent)
- *   -> EditorReducer
+ *   -> EditorState.reduce
  *   -> StateFlow + 内部命令队列
  *   -> Preview/Export Engine
  *   -> Engine Event
@@ -151,10 +151,10 @@ class VideoEditor(
             }
         }
 
-        val result = EditorReducer.reduce(mutableState.value, intent)
-        mutableState.value = result.state
+        val transition = mutableState.value.reduce(intent)
+        mutableState.value = transition.state
 
-        result.effects.forEach { effect ->
+        transition.effects.forEach { effect ->
             commandQueue.trySend(effect)
         }
     }

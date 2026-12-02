@@ -13,7 +13,7 @@
 Activity
   → VideoEditor.dispatch
   → EditorStore.dispatch
-  → EditorReducer
+  → EditorState.reduce
   → EditorStore StateFlow / SharedFlow
   → VideoEditor 收集 Effect
   → PreviewEngine / ExportEngine
@@ -41,7 +41,7 @@ Activity
 ```text
 Activity
   → VideoEditor.dispatch(Intent)
-  → EditorReducer.reduce(State, Intent)
+  → EditorState.reduce(Intent)
   → MutableStateFlow.value
        ├── StateFlow → Activity.renderState()
        └── CommandQueue → PreviewEngine / ExportEngine
@@ -58,7 +58,7 @@ PreviewEngine / ExportEngine
 
 ```text
 VideoEditor = MVI Runtime + 组件编排 + 命令执行
-EditorReducer = 纯状态转换
+EditorState.reduce = 纯状态迁移
 EditorState = 唯一核心状态
 ```
 
@@ -91,7 +91,7 @@ com.videopreview.sdk
 ├── core
 │   ├── EditorState
 │   ├── EditorIntent
-│   └── EditorReducer
+│   └── EditorTransition
 │
 ├── editor
 │   └── VideoEditor
@@ -117,7 +117,7 @@ com.videopreview.sdk
 | `EditorState` | 核心 UI/编辑状态唯一源 |
 | `EditorIntent` | 宿主、Feature、引擎的输入 |
 | `EditorEffect` | Reducer 产生的一次性命令 |
-| `EditorReducer` | 纯函数，不依赖 Android |
+| `EditorState.reduce` / `EditorTransition` | 纯状态迁移，不依赖 Android |
 | `VideoEditor` | 唯一 MVI 门面：状态、调度、组件编排 |
 | `PreviewEngine` | 预览端口 |
 | `ExportEngine` | 导出端口 |
@@ -156,10 +156,10 @@ override fun dispatch(intent: EditorIntent) {
         if (feature?.handle(intent) == true) return
     }
 
-    val result = EditorReducer.reduce(state.value, intent)
-    state.value = result.state
+    val transition = state.value.reduce(intent)
+    state.value = transition.state
 
-    result.effects.forEach {
+    transition.effects.forEach {
         commandQueue.trySend(it)
     }
 }
@@ -170,7 +170,7 @@ override fun dispatch(intent: EditorIntent) {
 ```text
 State 同步更新
 Effects 异步串行执行
-Reducer 不接触 Android
+reduce 不接触 Android
 ```
 
 ### 命令调度

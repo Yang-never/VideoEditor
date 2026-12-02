@@ -4,11 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class EditorReducerTest {
+class EditorStateReduceTest {
 
     @Test
     fun toggleMuteUpdatesStateAndEmitsCommand() {
-        val result = EditorReducer.reduce(EditorState(), EditorIntent.ToggleMute)
+        val result = EditorState().reduce(EditorIntent.ToggleMute)
 
         assertTrue(result.state.playback.isMuted)
         assertEquals(
@@ -19,7 +19,7 @@ class EditorReducerTest {
 
     @Test
     fun togglePlayWithoutMediaIsIgnored() {
-        val result = EditorReducer.reduce(EditorState(), EditorIntent.TogglePlay)
+        val result = EditorState().reduce(EditorIntent.TogglePlay)
 
         assertEquals(false, result.state.playback.isPlaying)
         assertTrue(result.effects.isEmpty())
@@ -31,10 +31,7 @@ class EditorReducerTest {
             metadata = MediaMetadata(durationUs = 1_000_000L)
         )
 
-        val result = EditorReducer.reduce(
-            state,
-            EditorIntent.PositionChanged(2_000_000L),
-        )
+        val result = state.reduce(EditorIntent.PositionChanged(2_000_000L))
 
         assertEquals(1_000_000L, result.state.playback.positionUs)
         assertTrue(result.effects.isEmpty())
@@ -42,10 +39,7 @@ class EditorReducerTest {
 
     @Test
     fun errorEmitsShowMessage() {
-        val result = EditorReducer.reduce(
-            EditorState(),
-            EditorIntent.Error("boom"),
-        )
+        val result = EditorState().reduce(EditorIntent.Error("boom"))
 
         assertEquals("boom", result.state.error)
         assertEquals(
@@ -57,10 +51,7 @@ class EditorReducerTest {
     @Test
     fun featureIntentDoesNotChangeCoreState() {
         val state = EditorState()
-        val result = EditorReducer.reduce(
-            state,
-            EditorIntent.Feature("filter", "warm"),
-        )
+        val result = state.reduce(EditorIntent.Feature("filter", "warm"))
 
         assertEquals(state, result.state)
         assertTrue(result.effects.isEmpty())
