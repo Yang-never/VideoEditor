@@ -91,7 +91,7 @@ com.videopreview.sdk
 ├── core
 │   ├── EditorState
 │   ├── EditorIntent
-│   └── EditorTransition
+│   └── EditorEffect
 │
 ├── editor
 │   └── VideoEditor
@@ -117,7 +117,7 @@ com.videopreview.sdk
 | `EditorState` | 核心 UI/编辑状态唯一源 |
 | `EditorIntent` | 宿主、Feature、引擎的输入 |
 | `EditorEffect` | Reducer 产生的一次性命令 |
-| `EditorState.reduce` / `EditorTransition` | 纯状态迁移，不依赖 Android |
+| `EditorState.reduce` | 纯状态迁移，不依赖 Android |
 | `VideoEditor` | 唯一 MVI 门面：状态、调度、组件编排 |
 | `PreviewEngine` | 预览端口 |
 | `ExportEngine` | 导出端口 |
@@ -156,10 +156,11 @@ override fun dispatch(intent: EditorIntent) {
         if (feature?.handle(intent) == true) return
     }
 
-    val transition = state.value.reduce(intent)
-    state.value = transition.state
+    val effects = mutableListOf<EditorEffect>()
+    val nextState = state.value.reduce(intent) { effects.add(it) }
+    state.value = nextState
 
-    transition.effects.forEach {
+    effects.forEach {
         commandQueue.trySend(it)
     }
 }
@@ -347,7 +348,7 @@ FeatureIntent
     → 找到 EditorFeature
     → handle
     → true：消费
-    → false：交给核心 reducer / 忽略
+    → false：交给核心 reduce / 忽略
 ```
 
 Feature 可以：
@@ -564,7 +565,7 @@ app 临时改为 mavenLocal AAR 依赖
 ```text
 一个公开门面
 一个核心 StateFlow
-一个纯 Reducer
+一个纯 reduce
 一个命令队列
 组件通过接口和注册表插拔
 Feature 状态不污染核心 State

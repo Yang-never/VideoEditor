@@ -8,52 +8,64 @@ class EditorStateReduceTest {
 
     @Test
     fun toggleMuteUpdatesStateAndEmitsCommand() {
-        val result = EditorState().reduce(EditorIntent.ToggleMute)
+        val (state, effects) = reduce(EditorState(), EditorIntent.ToggleMute)
 
-        assertTrue(result.state.playback.isMuted)
-        assertEquals(
-            listOf(EditorEffect.SetMuted(true)),
-            result.effects,
-        )
+        assertTrue(state.playback.isMuted)
+        assertEquals(listOf(EditorEffect.SetMuted(true)), effects)
     }
 
     @Test
     fun togglePlayWithoutMediaIsIgnored() {
-        val result = EditorState().reduce(EditorIntent.TogglePlay)
+        val (state, effects) = reduce(EditorState(), EditorIntent.TogglePlay)
 
-        assertEquals(false, result.state.playback.isPlaying)
-        assertTrue(result.effects.isEmpty())
+        assertEquals(false, state.playback.isPlaying)
+        assertTrue(effects.isEmpty())
     }
 
     @Test
     fun positionChangedClampsToDuration() {
-        val state = EditorState(
+        val initial = EditorState(
             metadata = MediaMetadata(durationUs = 1_000_000L)
         )
 
-        val result = state.reduce(EditorIntent.PositionChanged(2_000_000L))
+        val (state, effects) = reduce(
+            initial,
+            EditorIntent.PositionChanged(2_000_000L),
+        )
 
-        assertEquals(1_000_000L, result.state.playback.positionUs)
-        assertTrue(result.effects.isEmpty())
+        assertEquals(1_000_000L, state.playback.positionUs)
+        assertTrue(effects.isEmpty())
     }
 
     @Test
     fun errorEmitsShowMessage() {
-        val result = EditorState().reduce(EditorIntent.Error("boom"))
-
-        assertEquals("boom", result.state.error)
-        assertEquals(
-            listOf(EditorEffect.ShowMessage("boom")),
-            result.effects,
+        val (state, effects) = reduce(
+            EditorState(),
+            EditorIntent.Error("boom"),
         )
+
+        assertEquals("boom", state.error)
+        assertEquals(listOf(EditorEffect.ShowMessage("boom")), effects)
     }
 
     @Test
     fun featureIntentDoesNotChangeCoreState() {
-        val state = EditorState()
-        val result = state.reduce(EditorIntent.Feature("filter", "warm"))
+        val initial = EditorState()
+        val (state, effects) = reduce(
+            initial,
+            EditorIntent.Feature("filter", "warm"),
+        )
 
-        assertEquals(state, result.state)
-        assertTrue(result.effects.isEmpty())
+        assertEquals(initial, state)
+        assertTrue(effects.isEmpty())
+    }
+
+    private fun reduce(
+        state: EditorState,
+        intent: EditorIntent,
+    ): Pair<EditorState, List<EditorEffect>> {
+        val effects = mutableListOf<EditorEffect>()
+        val next = state.reduce(intent) { effects.add(it) }
+        return next to effects
     }
 }

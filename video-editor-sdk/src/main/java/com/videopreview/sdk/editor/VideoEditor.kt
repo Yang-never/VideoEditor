@@ -151,10 +151,11 @@ class VideoEditor(
             }
         }
 
-        val transition = mutableState.value.reduce(intent)
-        mutableState.value = transition.state
+        val effects = mutableListOf<EditorEffect>()
+        val nextState = mutableState.value.reduce(intent) { effects.add(it) }
+        mutableState.value = nextState
 
-        transition.effects.forEach { effect ->
+        effects.forEach { effect ->
             commandQueue.trySend(effect)
         }
     }

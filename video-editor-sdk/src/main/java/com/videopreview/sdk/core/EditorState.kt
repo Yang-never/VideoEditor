@@ -42,14 +42,29 @@ data class EditorState(
         get() = export is ExportState.Preparing || export is ExportState.Running
 }
 
-/** 状态 + 需要外部执行的命令；Transition 是纯函数结果。 */
-data class EditorTransition(
+/** 内部迁移结果：对外只暴露状态和命令回调。 */
+private data class EditorTransition(
     val state: EditorState,
     val effects: List<EditorEffect> = emptyList(),
 )
 
+/**
+ * 纯状态迁移入口。
+ *
+ * 状态更新和命令输出合并为一个调用：
+ * 调用方拿新状态，命令通过 emitEffect 立即收集。
+ */
+fun EditorState.reduce(
+    intent: EditorIntent,
+    emitEffect: (EditorEffect) -> Unit,
+): EditorState {
+    val transition = reduceTransition(intent)
+    transition.effects.forEach(emitEffect)
+    return transition.state
+}
+
 /** 纯状态迁移：不访问 Android，不启动线程，不执行 I/O。 */
-fun EditorState.reduce(intent: EditorIntent): EditorTransition {
+private fun EditorState.reduceTransition(intent: EditorIntent): EditorTransition {
     val state = this
         return when (intent) {
             is EditorIntent.MediaLoaded -> {
