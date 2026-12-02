@@ -15,7 +15,7 @@ class DefaultExportEngine(
     private val context: Context,
 ) : ExportEngine {
 
-    override val id: String = "default-export"
+    val id: String = "default-export"
 
     override fun export(request: ExportRequest): Flow<ExportEvent> = channelFlow {
         trySend(ExportEvent.Preparing)

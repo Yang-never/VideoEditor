@@ -2,8 +2,6 @@ package com.videopreview.sdk.preview
 
 import com.videopreview.sdk.core.MediaMetadata
 import com.videopreview.sdk.core.MediaSource
-import com.videopreview.sdk.plugin.EditorCapability
-import com.videopreview.sdk.plugin.EditorPlugin
 import com.videopreview.sdk.render.RenderEffect
 import kotlinx.coroutines.flow.Flow
 
@@ -21,10 +19,7 @@ sealed interface PreviewEvent {
  * attach 后由实现方管理 Surface、解码、音频和主时钟；
  * SDK 上层只通过事件和命令交互。
  */
-interface PreviewEngine : EditorPlugin {
-    override val capabilities: Set<EditorCapability>
-        get() = setOf(EditorCapability.PREVIEW)
-
+interface PreviewEngine {
     val events: Flow<PreviewEvent>
     fun attach(source: MediaSource)
     fun play()

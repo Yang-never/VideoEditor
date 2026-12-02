@@ -40,13 +40,4 @@ sealed interface EditorCommand {
 
     data class Error(val message: String) : EditorCommand
     data object ClearError : EditorCommand
-
-    /**
-     * 扩展功能入口：由对应的 EditorFeature 消费，
-     * 核心 VideoEditor 不解释 payload。
-     */
-    data class Feature(
-        val featureId: String,
-        val payload: Any,
-    ) : EditorCommand
 }

@@ -3,8 +3,6 @@ package com.videopreview.sdk.exporting
 import android.net.Uri
 import com.videopreview.sdk.core.MediaSource
 import com.videopreview.sdk.core.TimeRange
-import com.videopreview.sdk.plugin.EditorCapability
-import com.videopreview.sdk.plugin.EditorPlugin
 import com.videopreview.sdk.render.RenderEffect
 import kotlinx.coroutines.flow.Flow
 
@@ -55,10 +53,7 @@ sealed interface ExportEvent {
     data class Failed(val message: String, val cause: Throwable? = null) : ExportEvent
 }
 
-interface ExportEngine : EditorPlugin {
-    override val capabilities: Set<EditorCapability>
-        get() = setOf(EditorCapability.EXPORT)
-
+interface ExportEngine {
     /** 与 PreviewEngine 共用同一组渲染效果；默认实现忽略。 */
     fun setRenderEffects(effects: List<RenderEffect>) = Unit
 

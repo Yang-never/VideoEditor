@@ -11,7 +11,7 @@ class DefaultThumbnailEngine(
     private val context: Context,
 ) : ThumbnailEngine {
 
-    override val id: String = "default-thumbnail"
+    val id: String = "default-thumbnail"
 
     private var activeLoader: ThumbnailLoader? = null
 

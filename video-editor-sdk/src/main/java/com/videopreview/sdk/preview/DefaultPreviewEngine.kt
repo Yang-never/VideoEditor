@@ -32,7 +32,7 @@ class DefaultPreviewEngine(
     private val holder: SurfaceHolder,
 ) : PreviewEngine {
 
-    override val id: String = "default-preview"
+    val id: String = "default-preview"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableEvents = MutableSharedFlow<PreviewEvent>(

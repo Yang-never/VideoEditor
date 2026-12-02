@@ -17,7 +17,7 @@ class DefaultMediaImporter(
     private val context: Context,
 ) : MediaImporter {
 
-    override val id: String = "default-importer"
+    val id: String = "default-importer"
 
     override suspend fun load(source: MediaSource): ImportedMedia = withContext(Dispatchers.IO) {
         val extractor = MediaExtractor()

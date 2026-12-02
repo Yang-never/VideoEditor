@@ -59,13 +59,6 @@ com.videopreview.sdk
 ├── editor
 │   └── VideoEditor
 │
-├── plugin
-│   ├── EditorPlugin
-│   ├── EditorPluginRegistry
-│   ├── EditorCapability
-│   ├── EditorFeature
-│   └── EditorHost
-│
 ├── preview
 ├── thumbnail
 ├── exporting
@@ -83,9 +76,6 @@ com.videopreview.sdk
 | `ThumbnailEngine` | 缩略图数据能力 |
 | `CaptureEngine` | 截屏扩展 |
 | `RenderEffect` | 滤镜/调节/变换/遮罩共享渲染扩展 |
-| `EditorPluginRegistry` | 类型/能力查找与动态替换 |
-| `EditorFeature` | 功能插件 |
-| `EditorHost` | Feature 受控门面 |
 
 已删除：
 
@@ -137,14 +127,6 @@ fun dispatch(command: EditorCommand)
 @Synchronized
 override fun dispatch(command: EditorCommand) {
     try {
-        if (command is EditorCommand.Feature) {
-            plugins.find(
-                EditorFeature::class.java,
-                command.featureId,
-            )?.handle(command)
-            return
-        }
-
         when (command) {
             is EditorCommand.MediaLoaded -> handleMediaLoaded(command)
             EditorCommand.TogglePlay -> handleTogglePlay()
@@ -161,7 +143,6 @@ override fun dispatch(command: EditorCommand) {
             is EditorCommand.ExportFailed -> update { ... }
             is EditorCommand.Error -> update { ... }
             EditorCommand.ClearError -> update { ... }
-            is EditorCommand.Feature -> Unit
         }
     } catch (error: Throwable) {
         reportError(error)
@@ -260,93 +241,53 @@ UI 状态始终通过 StateFlow
 
 ---
 
-## 7. 动态扩展
+## 7. 保留的扩展接口
 
-### 类型/能力查找
-
-```kotlin
-plugins.find(PreviewEngine::class.java)
-plugins.find(ExportEngine::class.java, "custom-export")
-plugins.all(ThumbnailEngine::class.java)
-plugins.byCapability(EditorCapability.FILTER)
-```
-
-### 运行时替换
-
-```kotlin
-editor.register(CustomExportEngine())
-editor.unregister("custom-export")
-```
-
-支持：
+插件体系已删除：
 
 ```text
-PreviewEngine
-ExportEngine
-ThumbnailEngine
-RenderEffect
+EditorPlugin
+EditorPluginRegistry
+EditorCapability
 EditorFeature
+EditorHost
 ```
 
-### Feature
+保留纯能力接口，由 VideoEditor 构造时直接注入：
 
 ```kotlin
-interface EditorFeature : EditorPlugin {
-    val state: StateFlow<out EditorFeatureState>?
-        get() = null
-
-    fun attach(host: EditorHost)
-    fun detach()
-    fun handle(command: EditorCommand.Feature): Boolean
-}
-```
-
-```kotlin
-editor.dispatch(
-    EditorCommand.Feature(
-        featureId = "filter",
-        payload = FilterCommand.Set("warm"),
-    )
-)
-```
-
-Feature 自己持有滤镜、变换、遮罩、图片/LivePhoto 草稿状态。
-
-### RenderEffect
-
-```kotlin
-interface RenderEffect : EditorPlugin {
+interface RenderEffect {
     val order: Int
     fun apply(frame: RenderFrame): RenderFrame
     fun release()
 }
-```
 
-同一个效果列表会下发给：
-
-```text
-PreviewEngine.setRenderEffects()
-ExportEngine.setRenderEffects()
-```
-
-### CaptureEngine
-
-```kotlin
-interface CaptureEngine : EditorPlugin {
+interface CaptureEngine {
     suspend fun capture(request: CaptureRequest): CaptureResult
     fun cancel()
 }
-```
 
-### MediaKind
-
-```kotlin
 enum class MediaKind {
     VIDEO,
     IMAGE,
     LIVE_PHOTO,
 }
 ```
+
+渲染效果直接设置：
+
+```kotlin
+fun setRenderEffects(effects: List<RenderEffect>)
+```
+
+效果会下发：
+
+```text
+PreviewEngine.setRenderEffects()
+ExportEngine.setRenderEffects()
+```
+
+没有 Registry、没有按能力查找、没有 Feature 路由。
 
 ---
 
@@ -436,6 +377,6 @@ X6878 上使用 3840×2160 素材尝试导出时未生成完成文件；
 命令同步调度
 Engine 事件直接回写状态
 导出编码异步但进度仍走 StateFlow
-组件通过 Registry 动态插拔
-Feature/RenderEffect 自己不污染核心 EditorState
+组件通过构造注入，接口可替换
+RenderEffect 不污染核心 EditorState
 ```

@@ -1,6 +1,5 @@
 package com.videopreview.sdk.render
 
-import com.videopreview.sdk.plugin.EditorPlugin
 
 /**
  * 一帧 GL 纹理描述。
@@ -22,7 +21,7 @@ data class RenderFrame(
  * 同一个实例同时交给 PreviewEngine 和 ExportEngine，
  * 避免预览与导出两套效果参数分叉。
  */
-interface RenderEffect : EditorPlugin {
+interface RenderEffect {
     val order: Int
         get() = 0
 

@@ -1,8 +1,5 @@
 package com.videopreview.sdk.editor
 
-import com.videopreview.sdk.capture.CaptureEngine
-import com.videopreview.sdk.capture.CaptureRequest
-import com.videopreview.sdk.capture.CaptureResult
 import com.videopreview.sdk.core.EditorCommand
 import com.videopreview.sdk.core.EditorState
 import com.videopreview.sdk.core.ExportState
@@ -13,10 +10,6 @@ import com.videopreview.sdk.exporting.ExportConfig
 import com.videopreview.sdk.exporting.ExportEngine
 import com.videopreview.sdk.exporting.ExportEvent
 import com.videopreview.sdk.exporting.ExportRequest
-import com.videopreview.sdk.plugin.EditorFeature
-import com.videopreview.sdk.plugin.EditorHost
-import com.videopreview.sdk.plugin.EditorPlugin
-import com.videopreview.sdk.plugin.EditorPluginRegistry
 import com.videopreview.sdk.preview.PreviewEngine
 import com.videopreview.sdk.preview.PreviewEvent
 import com.videopreview.sdk.render.RenderEffect
@@ -57,27 +50,23 @@ import kotlinx.coroutines.launch
  * 导出进度仍通过 StateFlow 回灌 UI。
  */
 class VideoEditor(
-    override val plugins: EditorPluginRegistry = EditorPluginRegistry(),
     previewEngine: PreviewEngine? = null,
     exportEngine: ExportEngine? = null,
     thumbnailEngine: ThumbnailEngine? = null,
     initialState: EditorState = EditorState(),
-) : EditorHost {
+) {
 
     private val mutableState = MutableStateFlow(initialState)
-    override val state: StateFlow<EditorState> = mutableState.asStateFlow()
+    val state: StateFlow<EditorState> = mutableState.asStateFlow()
 
     private val mutableMessages = MutableSharedFlow<String>(
         extraBufferCapacity = 16,
     )
     val messages: SharedFlow<String> = mutableMessages.asSharedFlow()
 
-    private var previewEngine: PreviewEngine? =
-        previewEngine ?: plugins.find(PreviewEngine::class.java)
-    private var exportEngine: ExportEngine? =
-        exportEngine ?: plugins.find(ExportEngine::class.java)
-    private var thumbnailEngine: ThumbnailEngine? =
-        thumbnailEngine ?: plugins.find(ThumbnailEngine::class.java)
+    private var previewEngine: PreviewEngine? = previewEngine
+    private var exportEngine: ExportEngine? = exportEngine
+    private var thumbnailEngine: ThumbnailEngine? = thumbnailEngine
 
     private val renderEffects = mutableListOf<RenderEffect>()
 
@@ -88,11 +77,6 @@ class VideoEditor(
 
     init {
         bindPreview(previewEngine)
-        exportEngine?.let { plugins.register(it) }
-        thumbnailEngine?.let { plugins.register(it) }
-
-        plugins.all(EditorFeature::class.java).forEach { it.attach(this) }
-        renderEffects.addAll(plugins.all(RenderEffect::class.java))
         applyRenderEffects()
     }
 
@@ -148,17 +132,8 @@ class VideoEditor(
     // ---------------------------------------------------------------------
 
     @Synchronized
-    override fun dispatch(command: EditorCommand) {
+    fun dispatch(command: EditorCommand) {
         try {
-            if (command is EditorCommand.Feature) {
-                val feature = plugins.find(
-                    EditorFeature::class.java,
-                    command.featureId,
-                )
-                feature?.handle(command)
-                return
-            }
-
             when (command) {
                 is EditorCommand.MediaLoaded -> handleMediaLoaded(command)
                 EditorCommand.TogglePlay -> handleTogglePlay()
@@ -234,7 +209,6 @@ class VideoEditor(
                 }
 
                 EditorCommand.ClearError -> update { it.copy(error = null) }
-                is EditorCommand.Feature -> Unit
             }
         } catch (cancellation: CancellationException) {
             throw cancellation
@@ -422,57 +396,14 @@ class VideoEditor(
     // Components / events
     // ---------------------------------------------------------------------
 
-    fun register(plugin: EditorPlugin) {
-        plugins.register(plugin)
-
-        when (plugin) {
-            is PreviewEngine -> bindPreview(plugin)
-            is ExportEngine -> exportEngine = plugin
-            is ThumbnailEngine -> thumbnailEngine = plugin
-            is RenderEffect -> {
-                if (renderEffects.none { it.id == plugin.id }) {
-                    renderEffects.add(plugin)
-                }
-            }
-
-            is EditorFeature -> plugin.attach(this)
-        }
-
+    fun setRenderEffects(effects: List<RenderEffect>) {
+        val previous = renderEffects.toList()
+        renderEffects.clear()
+        renderEffects.addAll(effects)
+        previous.filter { old ->
+            effects.none { new -> new === old }
+        }.forEach { it.release() }
         applyRenderEffects()
-    }
-
-    fun unregister(pluginId: String): EditorPlugin? {
-        val plugin = plugins.unregister(pluginId)
-
-        when (plugin) {
-            is PreviewEngine -> {
-                if (previewEngine === plugin) {
-                    bindPreview(plugins.find(PreviewEngine::class.java))
-                }
-            }
-
-            is ExportEngine -> {
-                if (exportEngine === plugin) {
-                    exportEngine = plugins.find(ExportEngine::class.java)
-                }
-            }
-
-            is ThumbnailEngine -> {
-                if (thumbnailEngine === plugin) {
-                    thumbnailEngine = plugins.find(ThumbnailEngine::class.java)
-                }
-            }
-
-            is EditorFeature -> plugin.detach()
-        }
-
-        if (plugin is RenderEffect) {
-            renderEffects.removeAll { it.id == plugin.id }
-            plugin.release()
-        }
-
-        applyRenderEffects()
-        return plugin
     }
 
     suspend fun loadThumbnails(request: ThumbnailRequest): List<ThumbnailFrame> {
@@ -483,15 +414,7 @@ class VideoEditor(
         thumbnailEngine?.cancel()
     }
 
-    suspend fun capture(request: CaptureRequest): CaptureResult? {
-        return plugins.find(CaptureEngine::class.java)?.capture(request)
-    }
-
-    fun cancelCapture() {
-        plugins.find(CaptureEngine::class.java)?.cancel()
-    }
-
-    override fun postMessage(message: String) {
+    fun postMessage(message: String) {
         mutableMessages.tryEmit(message)
     }
 
@@ -500,7 +423,6 @@ class VideoEditor(
         previewEventsJob = null
         exportJob?.cancel()
         exportJob = null
-        plugins.all(EditorFeature::class.java).forEach { it.detach() }
         renderEffects.forEach { it.release() }
         renderEffects.clear()
         previewEngine?.release()
@@ -517,7 +439,6 @@ class VideoEditor(
             return
         }
 
-        plugins.register(engine)
         previewEventsJob = scope.launch {
             try {
                 engine.events.collect { event -> onPreviewEvent(event) }
@@ -533,9 +454,7 @@ class VideoEditor(
     }
 
     private fun applyRenderEffects() {
-        val snapshot = renderEffects.sortedWith(
-            compareBy({ it.order }, { it.id })
-        )
+        val snapshot = renderEffects.sortedBy { it.order }
         previewEngine?.setRenderEffects(snapshot)
         exportEngine?.setRenderEffects(snapshot)
     }

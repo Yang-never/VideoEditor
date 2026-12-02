@@ -4,6 +4,7 @@
 > 目标：缩短 MVI 链路，消除 `EditorStore` 等冗余转发层，保留组件化与动态扩展能力。
 >
 > 最终版已进一步移除 `EditorIntent`/`EditorEffect`/`reduce`/命令队列，
+> 以及 `EditorPlugin`/`EditorFeature`/`EditorHost`/`EditorPluginRegistry`，
 > 以 [VIDEO_EDITOR_SDK_FINAL.md](VIDEO_EDITOR_SDK_FINAL.md) 为准；本文保留为 V2 演进记录。
 
 ---

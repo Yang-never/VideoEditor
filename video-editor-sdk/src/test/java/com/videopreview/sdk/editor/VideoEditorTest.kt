@@ -1,13 +1,10 @@
 package com.videopreview.sdk.editor
 
-import com.videopreview.sdk.core.EditorCommand
 import com.videopreview.sdk.core.EditorState
 import com.videopreview.sdk.core.MediaMetadata
 import com.videopreview.sdk.exporting.ExportEngine
 import com.videopreview.sdk.exporting.ExportEvent
 import com.videopreview.sdk.exporting.ExportRequest
-import com.videopreview.sdk.plugin.EditorFeature
-import com.videopreview.sdk.plugin.EditorHost
 import com.videopreview.sdk.preview.PreviewEngine
 import com.videopreview.sdk.preview.PreviewEvent
 import com.videopreview.sdk.render.RenderEffect
@@ -82,47 +79,6 @@ class VideoEditorTest {
     }
 
     @Test
-    fun featureIntentIsRoutedBeforeReducer() = runTest(dispatcher) {
-        val feature = FakeFeature()
-        val editor = VideoEditor(
-            previewEngine = FakePreviewEngine(),
-            exportEngine = FakeExportEngine(),
-        )
-
-        editor.register(feature)
-        editor.dispatch(EditorCommand.Feature("fake-feature", "payload"))
-        advanceUntilIdle()
-
-        assertTrue(feature.attached)
-        assertTrue(feature.handled)
-        assertEquals(EditorState(), editor.state.value)
-
-        editor.release()
-    }
-
-    @Test
-    fun registerReplacesPreviewEngineForSubsequentCommands() = runTest(dispatcher) {
-        val first = FakePreviewEngine()
-        val second = FakePreviewEngine()
-        val editor = VideoEditor(
-            previewEngine = first,
-            exportEngine = FakeExportEngine(),
-            initialState = EditorState(
-                metadata = MediaMetadata(durationUs = 1_000_000L),
-            ),
-        )
-
-        editor.register(second)
-        editor.toggleMute()
-        advanceUntilIdle()
-
-        assertEquals(true, second.muted)
-        assertEquals(null, first.muted)
-
-        editor.release()
-    }
-
-    @Test
     fun renderEffectIsSharedByPreviewAndExport() = runTest(dispatcher) {
         val preview = FakePreviewEngine()
         val export = FakeExportEngine()
@@ -132,13 +88,13 @@ class VideoEditorTest {
         )
 
         val effect = FakeRenderEffect()
-        editor.register(effect)
+        editor.setRenderEffects(listOf(effect))
         advanceUntilIdle()
 
         assertEquals(listOf(effect), preview.renderEffects)
         assertEquals(listOf(effect), export.renderEffects)
 
-        editor.unregister(effect.id)
+        editor.setRenderEffects(emptyList())
         advanceUntilIdle()
 
         assertTrue(preview.renderEffects.isEmpty())
@@ -160,8 +116,7 @@ class VideoEditorTest {
         val later = FakeRenderEffect(id = "later", order = 20)
         val earlier = FakeRenderEffect(id = "earlier", order = 10)
 
-        editor.register(later)
-        editor.register(earlier)
+        editor.setRenderEffects(listOf(later, earlier))
         advanceUntilIdle()
 
         assertEquals(listOf(earlier, later), preview.renderEffects)
@@ -197,7 +152,7 @@ class VideoEditorTest {
     }
 
     private class FakePreviewEngine : PreviewEngine {
-        override val id: String = "fake-preview"
+        val id: String = "fake-preview"
         private val mutableEvents = MutableSharedFlow<PreviewEvent>(extraBufferCapacity = 8)
         override val events: Flow<PreviewEvent> = mutableEvents
 
@@ -234,7 +189,7 @@ class VideoEditorTest {
     }
 
     private class FakeExportEngine : ExportEngine {
-        override val id: String = "fake-export"
+        val id: String = "fake-export"
         val renderEffects = mutableListOf<RenderEffect>()
 
         override fun setRenderEffects(effects: List<RenderEffect>) {
@@ -247,7 +202,7 @@ class VideoEditorTest {
     }
 
     private class FakeRenderEffect(
-        override val id: String = "fake-render",
+        val id: String = "fake-render",
         override val order: Int = 0,
     ) : RenderEffect {
         var released = false
@@ -259,19 +214,5 @@ class VideoEditorTest {
         }
     }
 
-    private class FakeFeature : EditorFeature {
-        override val id: String = "fake-feature"
 
-        var attached = false
-        var handled = false
-
-        override fun attach(host: EditorHost) {
-            attached = true
-        }
-
-        override fun handle(command: EditorCommand.Feature): Boolean {
-            handled = true
-            return true
-        }
-    }
 }
