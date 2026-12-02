@@ -14,6 +14,19 @@ sealed interface EditorCommand {
         val metadata: MediaMetadata,
     ) : EditorCommand
 
+    data class CompositionLoaded(
+        val clips: List<EditorClip>,
+    ) : EditorCommand
+
+    data class SelectClip(val clipId: String) : EditorCommand
+
+    data class ClipTrimChanged(
+        val clipId: String,
+        val range: TimeRange,
+    ) : EditorCommand
+
+    data object ComposeClicked : EditorCommand
+
     data object TogglePlay : EditorCommand
     data object ToggleMute : EditorCommand
     data object ToggleLooping : EditorCommand

@@ -1,11 +1,16 @@
 package com.videopreview.sdk.editor
 
+import com.videopreview.sdk.core.CompositionState
 import com.videopreview.sdk.core.EditorCommand
+import com.videopreview.sdk.core.EditorClip
 import com.videopreview.sdk.core.EditorState
 import com.videopreview.sdk.core.ExportState
 import com.videopreview.sdk.core.PlaybackState
 import com.videopreview.sdk.core.MediaSource
 import com.videopreview.sdk.core.TimeRange
+import com.videopreview.sdk.exporting.CompositionExportEngine
+import com.videopreview.sdk.exporting.CompositionExportRequest
+import com.videopreview.sdk.exporting.ExportClip
 import com.videopreview.sdk.exporting.ExportConfig
 import com.videopreview.sdk.exporting.ExportEngine
 import com.videopreview.sdk.exporting.ExportEvent
@@ -53,6 +58,7 @@ class VideoEditor(
     previewEngine: PreviewEngine? = null,
     exportEngine: ExportEngine? = null,
     thumbnailEngine: ThumbnailEngine? = null,
+    private val compositionExportEngine: CompositionExportEngine? = null,
     initialState: EditorState = EditorState(),
 ) {
 
@@ -114,6 +120,22 @@ class VideoEditor(
         dispatch(EditorCommand.ExportClicked)
     }
 
+    fun loadComposition(clips: List<EditorClip>) {
+        dispatch(EditorCommand.CompositionLoaded(clips))
+    }
+
+    fun selectClip(clipId: String) {
+        dispatch(EditorCommand.SelectClip(clipId))
+    }
+
+    fun setClipTrim(clipId: String, range: TimeRange) {
+        dispatch(EditorCommand.ClipTrimChanged(clipId, range))
+    }
+
+    fun compose() {
+        dispatch(EditorCommand.ComposeClicked)
+    }
+
     fun attach(mediaSource: MediaSource) {
         source = mediaSource
         previewEngine?.attach(mediaSource)
@@ -136,6 +158,10 @@ class VideoEditor(
         try {
             when (command) {
                 is EditorCommand.MediaLoaded -> handleMediaLoaded(command)
+                is EditorCommand.CompositionLoaded -> handleCompositionLoaded(command)
+                is EditorCommand.SelectClip -> handleSelectClip(command)
+                is EditorCommand.ClipTrimChanged -> handleClipTrimChanged(command)
+                EditorCommand.ComposeClicked -> handleComposeClicked()
                 EditorCommand.TogglePlay -> handleTogglePlay()
                 EditorCommand.ToggleMute -> handleToggleMute()
                 EditorCommand.ToggleLooping -> handleToggleLooping()
@@ -219,6 +245,28 @@ class VideoEditor(
 
     private fun handleMediaLoaded(command: EditorCommand.MediaLoaded) {
         val duration = command.metadata.durationUs
+        val active = state.value.activeClip
+
+        if (active != null) {
+            update {
+                val clips = it.composition.clips.map { clip ->
+                    if (clip.id == active.id) {
+                        clip.copy(metadata = command.metadata)
+                    } else {
+                        clip
+                    }
+                }
+                it.copy(
+                    source = command.source,
+                    metadata = command.metadata,
+                    playback = it.playback.copy(isEnded = false),
+                    trim = active.trim.clampTo(duration),
+                    composition = CompositionState(clips),
+                )
+            }
+            return
+        }
+
         update {
             it.copy(
                 source = command.source,
@@ -231,6 +279,109 @@ class VideoEditor(
                 error = null,
             )
         }
+    }
+
+    private fun handleCompositionLoaded(command: EditorCommand.CompositionLoaded) {
+        val first = command.clips.firstOrNull() ?: return
+        update {
+            it.copy(
+                composition = CompositionState(command.clips),
+                activeClipId = first.id,
+                source = first.source,
+                metadata = first.metadata,
+                playback = PlaybackState(
+                    isLooping = it.playback.isLooping,
+                ),
+                trim = first.trim,
+                export = ExportState.Idle,
+                error = null,
+            )
+        }
+        previewEngine?.attach(first.source)
+    }
+
+    private fun handleSelectClip(command: EditorCommand.SelectClip) {
+        val clip = state.value.composition.clips
+            .firstOrNull { it.id == command.clipId }
+            ?: return
+
+        if (state.value.playback.isPlaying) {
+            previewEngine?.pause()
+        }
+
+        update {
+            it.copy(
+                activeClipId = clip.id,
+                source = clip.source,
+                metadata = clip.metadata,
+                playback = it.playback.copy(
+                    isPlaying = false,
+                    isEnded = false,
+                    positionUs = 0L,
+                ),
+                trim = clip.trim,
+            )
+        }
+        previewEngine?.attach(clip.source)
+    }
+
+    private fun handleClipTrimChanged(command: EditorCommand.ClipTrimChanged) {
+        val current = state.value
+        if (current.composition.clips.none { it.id == command.clipId }) {
+            return
+        }
+
+        update {
+            val clips = it.composition.clips.map { clip ->
+                if (clip.id == command.clipId) {
+                    clip.copy(
+                        trim = command.range.clampTo(clip.metadata.durationUs)
+                    )
+                } else {
+                    clip
+                }
+            }
+            val active = clips.firstOrNull { clip ->
+                clip.id == it.activeClipId
+            }
+            it.copy(
+                composition = CompositionState(clips),
+                trim = if (active?.id == command.clipId) {
+                    active.trim
+                } else {
+                    it.trim
+                },
+            )
+        }
+    }
+
+    private fun handleComposeClicked() {
+        val current = state.value
+        if (current.composition.clips.isEmpty() ||
+            current.isBusyExporting
+        ) {
+            return
+        }
+        if (compositionExportEngine == null) {
+            reportError(IllegalStateException("未配置合成导出引擎"))
+            return
+        }
+
+        if (current.playback.isPlaying) {
+            update {
+                it.copy(playback = it.playback.copy(isPlaying = false))
+            }
+            previewEngine?.pause()
+        }
+
+        update {
+            it.copy(
+                export = ExportState.Preparing,
+                error = null,
+            )
+        }
+
+        startCompositionExport(current)
     }
 
     private fun handleTogglePlay() {
@@ -392,6 +543,57 @@ class VideoEditor(
         }
     }
 
+    private fun startCompositionExport(current: EditorState) {
+        val engine = compositionExportEngine ?: return
+        val clips = current.composition.clips.map { clip ->
+            ExportClip(
+                source = clip.source,
+                metadata = clip.metadata,
+                range = clip.trim,
+            )
+        }
+
+        exportJob?.cancel()
+        exportJob = scope.launch {
+            try {
+                engine.export(
+                    CompositionExportRequest(
+                        clips = clips,
+                        muteAudio = current.playback.isMuted,
+                    )
+                ).collect { event ->
+                    when (event) {
+                        ExportEvent.Preparing -> Unit
+                        is ExportEvent.Progress -> {
+                            dispatch(EditorCommand.ExportProgress(event.percent))
+                        }
+
+                        is ExportEvent.Success -> {
+                            dispatch(
+                                EditorCommand.ExportSucceeded(
+                                    event.uri,
+                                    event.displayPath,
+                                )
+                            )
+                        }
+
+                        is ExportEvent.Failed -> {
+                            dispatch(EditorCommand.ExportFailed(event.message))
+                        }
+                    }
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                dispatch(
+                    EditorCommand.ExportFailed(
+                        error.message ?: error.javaClass.simpleName
+                    )
+                )
+            }
+        }
+    }
+
     // ---------------------------------------------------------------------
     // Components / events
     // ---------------------------------------------------------------------
@@ -427,6 +629,7 @@ class VideoEditor(
         renderEffects.clear()
         previewEngine?.release()
         exportEngine?.cancel()
+        compositionExportEngine?.cancel()
         scope.cancel()
     }
 

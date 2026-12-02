@@ -17,6 +17,9 @@
     <string name="btn_mute">静音</string>
     <string name="btn_unmute">取消静音</string>
     <string name="btn_export">导出</string>
+    <string name="btn_compose">合成导出</string>
+    <string name="composition_preparing">正在加载两个视频…</string>
+    <string name="composition_info">合成：%1$s + %2$s</string>
     <string name="btn_exporting">导出中…</string>
     <string name="toast_exporting">正在导出视频…</string>
     <string name="export_progress_title">导出中</string>

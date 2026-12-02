@@ -20,6 +20,11 @@
             android:theme="@style/Theme.VideoPreview" />
 
         <activity
+            android:name=".CompositionActivity"
+            android:exported="false"
+            android:theme="@style/Theme.VideoPreview" />
+
+        <activity
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>

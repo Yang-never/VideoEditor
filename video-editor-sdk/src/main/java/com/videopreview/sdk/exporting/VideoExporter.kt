@@ -623,7 +623,7 @@ class VideoExporter(private val context: Context) {
         return runCatching { getLong(key) }.getOrDefault(0L)
     }
 
-    private fun publish(
+    internal fun publish(
         tempFile: File,
         displayName: String,
         onPending: (Uri) -> Unit,
