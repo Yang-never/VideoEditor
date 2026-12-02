@@ -1,6 +1,6 @@
 package com.videopreview.sdk.editor
 
-import com.videopreview.sdk.core.EditorIntent
+import com.videopreview.sdk.core.EditorCommand
 import com.videopreview.sdk.core.EditorState
 import com.videopreview.sdk.core.MediaMetadata
 import com.videopreview.sdk.exporting.ExportEngine
@@ -42,7 +42,7 @@ class VideoEditorTest {
     }
 
     @Test
-    fun toggleMuteUpdatesStateAndExecutesEffect() = runTest(dispatcher) {
+    fun toggleMuteUpdatesStateAndExecutesCommand() = runTest(dispatcher) {
         val preview = FakePreviewEngine()
         val editor = VideoEditor(
             previewEngine = preview,
@@ -52,7 +52,7 @@ class VideoEditorTest {
             ),
         )
 
-        editor.dispatch(EditorIntent.ToggleMute)
+        editor.toggleMute()
         advanceUntilIdle()
 
         assertTrue(editor.state.value.playback.isMuted)
@@ -72,7 +72,7 @@ class VideoEditorTest {
             ),
         )
 
-        editor.dispatch(EditorIntent.TogglePlay)
+        editor.togglePlay()
         advanceUntilIdle()
 
         assertTrue(editor.state.value.playback.isPlaying)
@@ -90,7 +90,7 @@ class VideoEditorTest {
         )
 
         editor.register(feature)
-        editor.dispatch(EditorIntent.Feature("fake-feature", "payload"))
+        editor.dispatch(EditorCommand.Feature("fake-feature", "payload"))
         advanceUntilIdle()
 
         assertTrue(feature.attached)
@@ -113,7 +113,7 @@ class VideoEditorTest {
         )
 
         editor.register(second)
-        editor.dispatch(EditorIntent.ToggleMute)
+        editor.toggleMute()
         advanceUntilIdle()
 
         assertEquals(true, second.muted)
@@ -181,13 +181,13 @@ class VideoEditorTest {
             ),
         )
 
-        editor.dispatch(EditorIntent.ToggleMute)
+        editor.toggleMute()
         advanceUntilIdle()
 
         assertTrue(editor.state.value.error != null)
         assertTrue(preview.muted == null)
 
-        editor.dispatch(EditorIntent.TogglePlay)
+        editor.togglePlay()
         advanceUntilIdle()
 
         assertTrue(editor.state.value.playback.isPlaying)
@@ -269,7 +269,7 @@ class VideoEditorTest {
             attached = true
         }
 
-        override fun handle(intent: EditorIntent.Feature): Boolean {
+        override fun handle(command: EditorCommand.Feature): Boolean {
             handled = true
             return true
         }

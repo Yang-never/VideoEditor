@@ -3,11 +3,12 @@ package com.videopreview.sdk.editor
 import com.videopreview.sdk.capture.CaptureEngine
 import com.videopreview.sdk.capture.CaptureRequest
 import com.videopreview.sdk.capture.CaptureResult
-import com.videopreview.sdk.core.EditorEffect
-import com.videopreview.sdk.core.EditorIntent
+import com.videopreview.sdk.core.EditorCommand
 import com.videopreview.sdk.core.EditorState
-import com.videopreview.sdk.core.reduce
+import com.videopreview.sdk.core.ExportState
+import com.videopreview.sdk.core.PlaybackState
 import com.videopreview.sdk.core.MediaSource
+import com.videopreview.sdk.core.TimeRange
 import com.videopreview.sdk.exporting.ExportConfig
 import com.videopreview.sdk.exporting.ExportEngine
 import com.videopreview.sdk.exporting.ExportEvent
@@ -28,28 +29,32 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * SDK 唯一门面。
+ * 最终版 SDK 门面。
  *
- * 数据流：
- * Host/Activity
- *   -> dispatch(Intent)
- *   -> EditorState.reduce
- *   -> StateFlow + 内部命令队列
- *   -> Preview/Export Engine
- *   -> Engine Event
- *   -> dispatch(Intent)
+ * MVI 保留：
+ * - 单一 EditorState
+ * - StateFlow 通知 UI
+ * - 统一 EditorCommand 调度
  *
- * 不再有 EditorStore + VideoEditor 两层转发。
+ * 去掉：
+ * - EditorIntent
+ * - EditorEffect
+ * - reduce / Transition
+ * - 命令队列 / 异步 Effect 转发
+ *
+ * 命令同步执行：先更新 State，再直接调用 Engine。
+ * 只有导出编码本身是长任务，由 exportJob 承载；
+ * 导出进度仍通过 StateFlow 回灌 UI。
  */
 class VideoEditor(
     override val plugins: EditorPluginRegistry = EditorPluginRegistry(),
@@ -77,8 +82,6 @@ class VideoEditor(
     private val renderEffects = mutableListOf<RenderEffect>()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val commandQueue = Channel<EditorEffect>(Channel.UNLIMITED)
-
     private var source: MediaSource? = null
     private var exportJob: Job? = null
     private var previewEventsJob: Job? = null
@@ -88,76 +91,43 @@ class VideoEditor(
         exportEngine?.let { plugins.register(it) }
         thumbnailEngine?.let { plugins.register(it) }
 
-        // 允许宿主先往 registry 里放 Feature，再创建 VideoEditor。
         plugins.all(EditorFeature::class.java).forEach { it.attach(this) }
         renderEffects.addAll(plugins.all(RenderEffect::class.java))
         applyRenderEffects()
+    }
 
-        scope.launch {
-            for (effect in commandQueue) {
-                try {
-                    executeEffect(effect)
-                } catch (cancellation: CancellationException) {
-                    throw cancellation
-                } catch (error: Throwable) {
-                    dispatch(
-                        EditorIntent.Error(
-                            error.message ?: error.javaClass.simpleName
-                        )
-                    )
-                }
-            }
+    // ---------------------------------------------------------------------
+    // Public command API
+    // ---------------------------------------------------------------------
+
+    fun play() {
+        if (!state.value.playback.isPlaying) {
+            dispatch(EditorCommand.TogglePlay)
         }
     }
 
-    private fun bindPreview(engine: PreviewEngine?) {
-        previewEventsJob?.cancel()
-        previewEngine = engine
-
-        if (engine == null) {
-            previewEventsJob = null
-            return
+    fun pause() {
+        if (state.value.playback.isPlaying) {
+            dispatch(EditorCommand.TogglePlay)
         }
-
-        plugins.register(engine)
-        previewEventsJob = scope.launch {
-            try {
-                engine.events.collect { event -> onPreviewEvent(event) }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Throwable) {
-                dispatch(
-                    EditorIntent.Error(
-                        error.message ?: error.javaClass.simpleName
-                    )
-                )
-            }
-        }
-
-        source?.let { engine.attach(it) }
-        applyRenderEffects()
     }
 
-    /** 单入口：状态同步更新，命令异步串行执行。 */
-    @Synchronized
-    override fun dispatch(intent: EditorIntent) {
-        if (intent is EditorIntent.Feature) {
-            val feature = plugins.find(
-                EditorFeature::class.java,
-                intent.featureId,
-            )
-            if (feature?.handle(intent) == true) {
-                return
-            }
-        }
+    fun togglePlay() = dispatch(EditorCommand.TogglePlay)
 
-        val effects = mutableListOf<EditorEffect>()
-        val nextState = mutableState.value.reduce(intent) { effects.add(it) }
-        mutableState.value = nextState
+    fun toggleMute() = dispatch(EditorCommand.ToggleMute)
 
-        effects.forEach { effect ->
-            commandQueue.trySend(effect)
-        }
+    fun toggleLooping() = dispatch(EditorCommand.ToggleLooping)
+
+    fun seekTo(positionUs: Long, isFinal: Boolean) {
+        dispatch(EditorCommand.SeekTo(positionUs, isFinal))
+    }
+
+    fun setTrim(range: TimeRange) {
+        dispatch(EditorCommand.TrimChanged(range))
+    }
+
+    fun export() {
+        dispatch(EditorCommand.ExportClicked)
     }
 
     fun attach(mediaSource: MediaSource) {
@@ -173,6 +143,285 @@ class VideoEditor(
         previewEngine?.play()
     }
 
+    // ---------------------------------------------------------------------
+    // Unified synchronous dispatch
+    // ---------------------------------------------------------------------
+
+    @Synchronized
+    override fun dispatch(command: EditorCommand) {
+        try {
+            if (command is EditorCommand.Feature) {
+                val feature = plugins.find(
+                    EditorFeature::class.java,
+                    command.featureId,
+                )
+                feature?.handle(command)
+                return
+            }
+
+            when (command) {
+                is EditorCommand.MediaLoaded -> handleMediaLoaded(command)
+                EditorCommand.TogglePlay -> handleTogglePlay()
+                EditorCommand.ToggleMute -> handleToggleMute()
+                EditorCommand.ToggleLooping -> handleToggleLooping()
+                is EditorCommand.SeekTo -> handleSeekTo(command)
+                is EditorCommand.ScrubTo -> handleScrubTo(command)
+                is EditorCommand.PositionChanged -> {
+                    update {
+                        it.copy(
+                            playback = it.playback.copy(
+                                positionUs = command.positionUs
+                                    .coerceIn(0L, it.durationUs),
+                            )
+                        )
+                    }
+                }
+
+                is EditorCommand.PlaybackEnded -> {
+                    update {
+                        it.copy(
+                            playback = it.playback.copy(
+                                isPlaying = false,
+                                isEnded = command.ended,
+                                positionUs = if (command.ended) it.durationUs
+                                else it.playback.positionUs,
+                            )
+                        )
+                    }
+                }
+
+                is EditorCommand.TrimChanged -> {
+                    update { it.copy(trim = command.range.clampTo(it.durationUs)) }
+                }
+
+                EditorCommand.ExportClicked -> handleExportClicked()
+                is EditorCommand.ExportProgress -> {
+                    update {
+                        it.copy(
+                            export = ExportState.Running(
+                                command.percent.coerceIn(0, 100)
+                            )
+                        )
+                    }
+                }
+
+                is EditorCommand.ExportSucceeded -> {
+                    update {
+                        it.copy(
+                            export = ExportState.Success(
+                                uri = command.uri,
+                                displayPath = command.displayPath,
+                            )
+                        )
+                    }
+                    postMessage("已导出到 ${command.displayPath}")
+                }
+
+                is EditorCommand.ExportFailed -> {
+                    update {
+                        it.copy(
+                            export = ExportState.Failed(
+                                command.message
+                            )
+                        )
+                    }
+                    postMessage(command.message)
+                }
+
+                is EditorCommand.Error -> {
+                    update { it.copy(error = command.message) }
+                    postMessage(command.message)
+                }
+
+                EditorCommand.ClearError -> update { it.copy(error = null) }
+                is EditorCommand.Feature -> Unit
+            }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Throwable) {
+            reportError(error)
+        }
+    }
+
+    private fun handleMediaLoaded(command: EditorCommand.MediaLoaded) {
+        val duration = command.metadata.durationUs
+        update {
+            it.copy(
+                source = command.source,
+                metadata = command.metadata,
+                playback = PlaybackState(
+                    isLooping = it.playback.isLooping,
+                ),
+                trim = TimeRange.Full.clampTo(duration),
+                export = ExportState.Idle,
+                error = null,
+            )
+        }
+    }
+
+    private fun handleTogglePlay() {
+        val current = state.value
+        if (current.metadata == null) {
+            return
+        }
+
+        if (current.playback.isPlaying) {
+            update {
+                it.copy(playback = it.playback.copy(isPlaying = false))
+            }
+            previewEngine?.pause()
+            return
+        }
+
+        val restart = current.playback.isEnded
+        update {
+            it.copy(
+                playback = it.playback.copy(
+                    isPlaying = true,
+                    isEnded = false,
+                    positionUs = if (restart) 0L else it.playback.positionUs,
+                )
+            )
+        }
+
+        if (restart) {
+            previewEngine?.seekTo(0L)
+        }
+        previewEngine?.play()
+    }
+
+    private fun handleToggleMute() {
+        val muted = !state.value.playback.isMuted
+        update {
+            it.copy(playback = it.playback.copy(isMuted = muted))
+        }
+        previewEngine?.setMuted(muted)
+    }
+
+    private fun handleToggleLooping() {
+        val enabled = !state.value.playback.isLooping
+        update {
+            it.copy(playback = it.playback.copy(isLooping = enabled))
+        }
+        previewEngine?.setLooping(enabled)
+    }
+
+    private fun handleSeekTo(command: EditorCommand.SeekTo) {
+        val current = state.value
+        val position = command.positionUs.coerceIn(0L, current.durationUs)
+
+        if (current.playback.isPlaying) {
+            update {
+                it.copy(playback = it.playback.copy(isPlaying = false))
+            }
+            previewEngine?.pause()
+        }
+
+        update {
+            it.copy(
+                playback = it.playback.copy(
+                    positionUs = position,
+                    isPlaying = false,
+                    isEnded = false,
+                )
+            )
+        }
+
+        if (command.isFinal) {
+            previewEngine?.seekTo(position)
+        } else {
+            previewEngine?.scrubTo(position)
+        }
+    }
+
+    private fun handleScrubTo(command: EditorCommand.ScrubTo) {
+        val position = command.positionUs.coerceIn(0L, state.value.durationUs)
+        update {
+            it.copy(playback = it.playback.copy(positionUs = position))
+        }
+        previewEngine?.scrubTo(position)
+    }
+
+    private fun handleExportClicked() {
+        val current = state.value
+        val mediaSource = current.source
+        if (mediaSource == null ||
+            current.metadata == null ||
+            current.isBusyExporting
+        ) {
+            return
+        }
+
+        if (current.playback.isPlaying) {
+            update {
+                it.copy(playback = it.playback.copy(isPlaying = false))
+            }
+            previewEngine?.pause()
+        }
+
+        update {
+            it.copy(
+                export = ExportState.Preparing,
+                error = null,
+            )
+        }
+
+        startExport(mediaSource, current.trim, current.playback.isMuted)
+    }
+
+    private fun startExport(
+        mediaSource: MediaSource,
+        range: TimeRange,
+        muted: Boolean,
+    ) {
+        val engine = exportEngine ?: return
+
+        exportJob?.cancel()
+        exportJob = scope.launch {
+            try {
+                engine.export(
+                    ExportRequest(
+                        source = mediaSource,
+                        range = range,
+                        config = ExportConfig(muteAudio = muted),
+                    )
+                ).collect { event ->
+                    when (event) {
+                        ExportEvent.Preparing -> Unit
+                        is ExportEvent.Progress -> {
+                            dispatch(EditorCommand.ExportProgress(event.percent))
+                        }
+
+                        is ExportEvent.Success -> {
+                            dispatch(
+                                EditorCommand.ExportSucceeded(
+                                    event.uri,
+                                    event.displayPath,
+                                )
+                            )
+                        }
+
+                        is ExportEvent.Failed -> {
+                            dispatch(EditorCommand.ExportFailed(event.message))
+                        }
+                    }
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                dispatch(
+                    EditorCommand.ExportFailed(
+                        error.message ?: error.javaClass.simpleName
+                    )
+                )
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Components / events
+    // ---------------------------------------------------------------------
+
     fun register(plugin: EditorPlugin) {
         plugins.register(plugin)
 
@@ -185,6 +434,7 @@ class VideoEditor(
                     renderEffects.add(plugin)
                 }
             }
+
             is EditorFeature -> plugin.attach(this)
         }
 
@@ -241,18 +491,8 @@ class VideoEditor(
         plugins.find(CaptureEngine::class.java)?.cancel()
     }
 
-    private fun applyRenderEffects() {
-        val snapshot = renderEffects.sortedWith(
-            compareBy({ it.order }, { it.id })
-        )
-        previewEngine?.setRenderEffects(snapshot)
-        exportEngine?.setRenderEffects(snapshot)
-    }
-
     override fun postMessage(message: String) {
-        scope.launch {
-            mutableMessages.emit(message)
-        }
+        mutableMessages.tryEmit(message)
     }
 
     fun release() {
@@ -260,7 +500,6 @@ class VideoEditor(
         previewEventsJob = null
         exportJob?.cancel()
         exportJob = null
-        commandQueue.close()
         plugins.all(EditorFeature::class.java).forEach { it.detach() }
         renderEffects.forEach { it.release() }
         renderEffects.clear()
@@ -269,88 +508,71 @@ class VideoEditor(
         scope.cancel()
     }
 
+    private fun bindPreview(engine: PreviewEngine?) {
+        previewEventsJob?.cancel()
+        previewEngine = engine
+
+        if (engine == null) {
+            previewEventsJob = null
+            return
+        }
+
+        plugins.register(engine)
+        previewEventsJob = scope.launch {
+            try {
+                engine.events.collect { event -> onPreviewEvent(event) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Throwable) {
+                reportError(error)
+            }
+        }
+
+        source?.let { engine.attach(it) }
+        applyRenderEffects()
+    }
+
+    private fun applyRenderEffects() {
+        val snapshot = renderEffects.sortedWith(
+            compareBy({ it.order }, { it.id })
+        )
+        previewEngine?.setRenderEffects(snapshot)
+        exportEngine?.setRenderEffects(snapshot)
+    }
+
     private fun onPreviewEvent(event: PreviewEvent) {
         when (event) {
             is PreviewEvent.MetadataReady -> {
                 source?.let { currentSource ->
                     dispatch(
-                        EditorIntent.MediaLoaded(currentSource, event.metadata)
+                        EditorCommand.MediaLoaded(currentSource, event.metadata)
                     )
                 }
             }
 
             is PreviewEvent.Position -> {
-                dispatch(EditorIntent.PositionChanged(event.positionUs))
+                dispatch(EditorCommand.PositionChanged(event.positionUs))
             }
 
             is PreviewEvent.Ended -> {
-                dispatch(EditorIntent.PlaybackEnded(true))
+                dispatch(EditorCommand.PlaybackEnded(true))
             }
 
             is PreviewEvent.Error -> {
-                dispatch(EditorIntent.Error(event.message))
+                dispatch(EditorCommand.Error(event.message))
             }
 
             is PreviewEvent.FirstFrame -> Unit
         }
     }
 
-    private suspend fun executeEffect(effect: EditorEffect) {
-        when (effect) {
-            EditorEffect.Play -> previewEngine?.play()
-            EditorEffect.Pause -> previewEngine?.pause()
-            is EditorEffect.SeekTo -> previewEngine?.seekTo(effect.positionUs)
-            is EditorEffect.ScrubTo -> previewEngine?.scrubTo(effect.positionUs)
-            is EditorEffect.SetMuted -> previewEngine?.setMuted(effect.muted)
-            is EditorEffect.SetLooping -> previewEngine?.setLooping(effect.enabled)
-            is EditorEffect.ShowMessage -> mutableMessages.emit(effect.message)
-            is EditorEffect.StartExport -> startExport(effect)
-        }
+    private fun update(block: (EditorState) -> EditorState) {
+        mutableState.update(block)
     }
 
-    private fun startExport(effect: EditorEffect.StartExport) {
-        val engine = exportEngine ?: return
-        val mediaSource = source ?: return
-
-        exportJob?.cancel()
-        exportJob = scope.launch {
-            try {
-                engine.export(
-                    ExportRequest(
-                        source = mediaSource,
-                        range = effect.trim,
-                        config = ExportConfig(muteAudio = effect.muted),
-                    )
-                ).collect { event ->
-                    when (event) {
-                        ExportEvent.Preparing -> Unit
-                        is ExportEvent.Progress -> {
-                            dispatch(EditorIntent.ExportProgress(event.percent))
-                        }
-
-                        is ExportEvent.Success -> {
-                            dispatch(
-                                EditorIntent.ExportSucceeded(
-                                    event.uri,
-                                    event.displayPath,
-                                )
-                            )
-                        }
-
-                        is ExportEvent.Failed -> {
-                            dispatch(EditorIntent.ExportFailed(event.message))
-                        }
-                    }
-                }
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Throwable) {
-                dispatch(
-                    EditorIntent.ExportFailed(
-                        error.message ?: error.javaClass.simpleName
-                    )
-                )
-            }
-        }
+    private fun reportError(error: Throwable) {
+        val message = error.message ?: error.javaClass.simpleName
+        update { it.copy(error = message) }
+        postMessage(message)
     }
 }

@@ -1,6 +1,6 @@
 package com.videopreview.sdk.plugin
 
-import com.videopreview.sdk.core.EditorIntent
+import com.videopreview.sdk.core.EditorCommand
 import com.videopreview.sdk.core.EditorState
 import kotlinx.coroutines.flow.StateFlow
 
@@ -14,6 +14,6 @@ interface EditorHost {
     val state: StateFlow<EditorState>
     val plugins: EditorPluginRegistry
 
-    fun dispatch(intent: EditorIntent)
+    fun dispatch(command: EditorCommand)
     fun postMessage(message: String)
 }

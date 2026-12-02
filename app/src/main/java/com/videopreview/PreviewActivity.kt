@@ -15,7 +15,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.videopreview.sdk.core.EditorIntent
 import com.videopreview.sdk.core.EditorState
 import com.videopreview.sdk.core.ExportState
 import com.videopreview.sdk.core.MediaMetadata
@@ -38,9 +37,9 @@ import kotlin.math.abs
  * SDK 宿主页。
  *
  * 这个 Activity 不再直接持有 PreviewPipeline / VideoDecoder / AudioPlayer：
- * - 所有播放/拖动/静音/导出命令都通过 EditorIntent 进入 VideoEditor
+ * - 所有播放/拖动/静音/导出命令都通过 VideoEditor 的同步命令方法进入
  * - 所有 UI 从 EditorState 派生
- * - VideoEditor 负责把 EditorEffect 交给默认引擎执行
+ * - VideoEditor 同步更新 EditorState 并直接调用默认引擎
  */
 class PreviewActivity : AppCompatActivity() {
 
@@ -130,10 +129,8 @@ class PreviewActivity : AppCompatActivity() {
         }
         thumbnailTrack.setOnTrimChangedListener { start, end, _ ->
             val duration = currentMetadata?.durationUs ?: return@setOnTrimChangedListener
-            editor?.dispatch(
-                EditorIntent.TrimChanged(
-                    TimeRange.fromProgress(start, end, duration)
-                )
+            editor?.setTrim(
+                TimeRange.fromProgress(start, end, duration)
             )
         }
 
@@ -143,16 +140,16 @@ class PreviewActivity : AppCompatActivity() {
 
     private fun setupButtons() {
         playPauseButton.setOnClickListener {
-            editor?.dispatch(EditorIntent.TogglePlay)
+            editor?.togglePlay()
         }
         muteButton.setOnClickListener {
-            editor?.dispatch(EditorIntent.ToggleMute)
+            editor?.toggleMute()
         }
         loopButton.setOnClickListener {
-            editor?.dispatch(EditorIntent.ToggleLooping)
+            editor?.toggleLooping()
         }
         exportButton.setOnClickListener {
-            editor?.dispatch(EditorIntent.ExportClicked)
+            editor?.export()
         }
         playPauseButton.setText(R.string.btn_play)
         muteButton.setText(R.string.btn_mute)
@@ -165,7 +162,7 @@ class PreviewActivity : AppCompatActivity() {
     private fun dispatchSeek(progress: Float, isFinal: Boolean) {
         val duration = currentMetadata?.durationUs ?: return
         val targetUs = (duration * progress.coerceIn(0f, 1f)).toLong()
-        editor?.dispatch(EditorIntent.SeekTo(targetUs, isFinal))
+        editor?.seekTo(targetUs, isFinal)
         if (isFinal) {
             thumbnailTrack.setProgress(progress)
         }
