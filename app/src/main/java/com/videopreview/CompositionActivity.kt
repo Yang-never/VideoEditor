@@ -8,7 +8,10 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -31,6 +34,7 @@ import com.videopreview.ui.ThumbnailTrackView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * 两段视频合成宿主页。
@@ -63,10 +67,16 @@ class CompositionActivity : AppCompatActivity() {
     private lateinit var track1: ThumbnailTrackView
     private lateinit var track2: ThumbnailTrackView
     private lateinit var trackGap: View
+    private lateinit var timelineScroll: HorizontalScrollView
+    private lateinit var timelineContent: LinearLayout
+    private lateinit var zoomBar: SeekBar
+    private lateinit var zoomLabel: TextView
 
     private var editor: VideoEditor? = null
     private var displayedProgress = 0f
     private var renderedSignature: String? = null
+    private var lastTimelineLayoutKey: String? = null
+    private var zoomProgress = 0
     private val thumbnailJobs = mutableMapOf<String, Job>()
 
     private var exportDialog: AlertDialog? = null
@@ -125,9 +135,32 @@ class CompositionActivity : AppCompatActivity() {
         track1 = findViewById(R.id.clipTrack1)
         track2 = findViewById(R.id.clipTrack2)
         trackGap = findViewById(R.id.trackGap)
+        timelineScroll = findViewById(R.id.timelineScroll)
+        timelineContent = findViewById(R.id.timelineContent)
+        zoomBar = findViewById(R.id.compositionZoomBar)
+        zoomLabel = findViewById(R.id.zoomLabel)
 
         errorText.visibility = View.GONE
         infoText.text = getString(R.string.composition_preparing)
+
+        timelineScroll.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            editor?.state?.value?.let { applyTimelineLayout(it.composition.clips) }
+        }
+        zoomBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(
+                seekBar: SeekBar?,
+                progress: Int,
+                fromUser: Boolean,
+            ) {
+                if (!fromUser) return
+                zoomProgress = progress
+                editor?.state?.value?.let { applyTimelineLayout(it.composition.clips) }
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+        updateZoomLabel()
 
         track1.setOnTrimChangedListener { start, end, _ ->
             val clip = editor?.state?.value?.composition?.clips?.getOrNull(0) ?: return@setOnTrimChangedListener
@@ -215,6 +248,9 @@ class CompositionActivity : AppCompatActivity() {
             infoText.text = buildInfoText(active)
         }
 
+        track1.setClipSelected(state.activeClipId == clips.getOrNull(0)?.id)
+        track2.setClipSelected(state.activeClipId == clips.getOrNull(1)?.id)
+
         trackGap.visibility = if (clips.size >= 2) View.VISIBLE else View.GONE
         track2.visibility = if (clips.size >= 2) View.VISIBLE else View.GONE
 
@@ -271,12 +307,15 @@ class CompositionActivity : AppCompatActivity() {
     private fun configureTracks(clips: List<EditorClip>) {
         configureTrack(track1, clips.getOrNull(0))
         configureTrack(track2, clips.getOrNull(1))
+        lastTimelineLayoutKey = null
+        applyTimelineLayout(clips)
     }
 
     private fun configureTrack(track: ThumbnailTrackView, clip: EditorClip?) {
-        if (clip == null) {
+        if (clip == null || clip.metadata.durationUs <= 0L) {
             track.setThumbnails(emptyList())
             track.setProgress(0f)
+            track.setClipSelected(false)
             return
         }
 
@@ -286,7 +325,69 @@ class CompositionActivity : AppCompatActivity() {
             clip.trim.endUs.toFloat() / clip.metadata.durationUs,
         )
         track.setProgress(0f)
-        loadThumbnails(clip, track)
+    }
+
+    private fun applyTimelineLayout(clips: List<EditorClip>) {
+        if (clips.isEmpty()) return
+        trackGap.visibility = if (clips.size >= 2) View.VISIBLE else View.GONE
+        track2.visibility = if (clips.size >= 2) View.VISIBLE else View.GONE
+
+        val viewport = timelineScroll.width
+        if (viewport <= 0) {
+            timelineScroll.post { applyTimelineLayout(clips) }
+            return
+        }
+
+        val gapPx = resources.displayMetrics.density * 12f
+        val totalSeconds = clips.sumOf { it.metadata.durationUs }
+            .toDouble()
+            .div(1_000_000.0)
+            .coerceAtLeast(0.001)
+        val available = (viewport - if (clips.size >= 2) gapPx else 0f)
+            .coerceAtLeast(1f)
+        val fitPxPerSecond = available / totalSeconds
+        val zoomFactor = 1f + zoomProgress / 100f * 3f
+        val pxPerSecond = fitPxPerSecond * zoomFactor
+
+        val widths = clips.map { clip ->
+            (clip.metadata.durationUs / 1_000_000.0 * pxPerSecond)
+                .roundToInt()
+                .coerceAtLeast(1)
+        }
+        val layoutKey = "$zoomProgress:$viewport:${widths.joinToString(",")}"
+        if (layoutKey == lastTimelineLayoutKey) {
+            updateZoomLabel()
+            return
+        }
+        lastTimelineLayoutKey = layoutKey
+
+        if (widths.isNotEmpty()) {
+            track1.layoutParams = track1.layoutParams.apply {
+                width = widths[0]
+            }
+        }
+        if (widths.size >= 2) {
+            track2.layoutParams = track2.layoutParams.apply {
+                width = widths[1]
+            }
+        }
+        timelineContent.requestLayout()
+        updateZoomLabel()
+
+        clips.getOrNull(0)?.let { clip ->
+            track1.post { loadThumbnails(clip, track1) }
+        }
+        clips.getOrNull(1)?.let { clip ->
+            track2.post { loadThumbnails(clip, track2) }
+        }
+    }
+
+    private fun updateZoomLabel() {
+        zoomLabel.text = if (zoomProgress == 0) {
+            "折叠"
+        } else {
+            String.format(Locale.US, "%.1fx", 1f + zoomProgress / 100f * 3f)
+        }
     }
 
     private fun loadThumbnails(clip: EditorClip, track: ThumbnailTrackView) {

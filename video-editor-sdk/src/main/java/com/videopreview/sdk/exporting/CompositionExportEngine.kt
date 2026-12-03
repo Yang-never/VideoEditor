@@ -11,9 +11,18 @@ data class ExportClip(
     val range: TimeRange,
 )
 
+data class CompositionOutputSpec(
+    val width: Int,
+    val height: Int,
+    val frameRate: Int = 30,
+    val sampleRate: Int = 48_000,
+    val channelCount: Int = 2,
+)
+
 data class CompositionExportRequest(
     val clips: List<ExportClip>,
     val muteAudio: Boolean = false,
+    val output: CompositionOutputSpec? = null,
 )
 
 /** 多 Clip 合成导出端口；与单 Clip ExportEngine 分开，避免污染现有接口。 */

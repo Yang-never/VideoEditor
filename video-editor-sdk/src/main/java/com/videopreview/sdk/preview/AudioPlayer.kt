@@ -471,8 +471,10 @@ class AudioPlayer(
 
     override fun positionUs(): Long {
         val track = audioTrack ?: return 0L
-        val framesPlayed = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
-        return basePtsUs + framesPlayed * 1_000_000L / sampleRate.coerceAtLeast(1)
+        return runCatching {
+            val framesPlayed = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+            basePtsUs + framesPlayed * 1_000_000L / sampleRate.coerceAtLeast(1)
+        }.getOrDefault(0L)
     }
 
     override fun generation(): Int {

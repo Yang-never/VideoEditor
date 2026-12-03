@@ -10,9 +10,9 @@
 ```text
 app/
 ├── MainActivity.kt              Photo Picker(max 2)
-├── CompositionActivity.kt       双轨裁剪 + 合成导出
+├── CompositionActivity.kt       单行时间轴 + 缩放裁剪 + 合成导出
 ├── PreviewActivity.kt           原单视频预览，保留
-├── ui/ThumbnailTrackView.kt     两条轨道复用
+├── ui/ThumbnailTrackView.kt     单行时间轴中的 Clip 段
 └── res/layout/
     ├── activity_main.xml
     ├── activity_preview.xml
@@ -75,43 +75,60 @@ data class EditorState(
 ## 3. UI
 
 ```text
-+------------------------------------------------+
-| infoText                                       |
-+------------------------------------------------+
-|                                                |
-|           VideoPreviewView                     |
-|                                                |
-+------------------------------------------------+
-|  16dp                                          |
-|  +------------------------------------------+  |
-|  | Clip 1 thumbnail + yellow trim handles   |  |
-|  +------------------------------------------+  |
-|                     12dp                       |
-|  +------------------------------------------+  |
-|  | Clip 2 thumbnail + yellow trim handles   |  |
-|  +------------------------------------------+  |
-|  16dp                                          |
-+------------------------------------------------+
-| 播放 | 静音 | 合成导出 | 循环                    |
-+------------------------------------------------+
++------------------------------------------------------+
+| infoText                                             |
++------------------------------------------------------+
+|                                                      |
+|                VideoPreviewView                      |
+|                                                      |
++------------------------------------------------------+
+| 缩放 [------o----------------------------] 折叠/3.4x |
+|  16dp                                                |
+|  +----------------+ 12dp +----------------+          |
+|  | Clip 1 缩略图   |      | Clip 2 缩略图   |          |
+|  | 选中才有黄框     |      | 选中才有黄框     |          |
+|  +----------------+      +----------------+          |
+|  16dp                                                |
++------------------------------------------------------+
+| 播放 | 静音 | 合成导出 | 循环                          |
++------------------------------------------------------+
+```
+
+两条 Clip 现在统一在**一行横向时间轴**中：
+
+```text
+HorizontalScrollView
+└── LinearLayout(horizontal)
+    ├── ThumbnailTrackView(clip_0)
+    ├── Space(12dp)
+    └── ThumbnailTrackView(clip_1)
+```
+
+缩放：
+
+```text
+缩放条 0%   → 折叠，两个 Clip 刚好铺满屏幕
+缩放条 100% → 展开到 4x，横向滚动查看
 ```
 
 轨道尺寸：
 
 ```text
 左右外边距：16dp
-两条轨道间距：12dp
+两个 Clip 段间距：12dp
 轨道高度：64dp
 黄色边框：2dp
 ```
 
-两条轨道各自独立：
+只有 activeClip 显示：
 
 ```text
-自己的 durationUs
-自己的缩略图
-自己的 selectionStart / selectionEnd
+黄色边框
+左右裁剪把手
+游标
 ```
+
+未选中的 Clip 只显示缩略图，不绘制黄色边框。
 
 ---
 
@@ -170,30 +187,55 @@ Clip 2:
 ### 5.2 当前实现策略
 
 ```text
-1. 每个选中区间先由 VideoExporter 重新编码成中间 MP4
-2. CompositionExporter 按顺序复制编码样本
-3. 第二个 Clip 的样本 PTS 加上前一段实际结束时间
-4. 最终 MediaMuxer 输出一个 MP4
+1. 只创建一个视频 Encoder 和一个 MediaMuxer
+2. 只创建一个 AAC Encoder
+3. 两个 Clip 顺序解码
+4. 视频 PTS 使用累计输出偏移
+5. 音频统一到 OutputSpec 的 sampleRate/channelCount
+6. 不同视频尺寸由 GL 自动 letterbox
+7. 两段之间硬切
 ```
 
 ASCII：
 
 ```text
-Clip 1 [s1,e1]                Clip 2 [s2,e2]
-      │                            │
-      ▼                            ▼
-VideoExporter                VideoExporter
-      │ 中间 MP4                    │ 中间 MP4
-      └──────────────┬─────────────┘
+Clip 1 [s1,e1]                 Clip 2 [s2,e2]
+      │                             │
+      ▼                             ▼
+Decoder 1                      Decoder 2
+      │                             │
+      ▼                             ▼
+GL renderer + letterbox        GL renderer + letterbox
+      └──────────────┬──────────────┘
                      ▼
-             CompositionExporter
+            一个 Video Encoder
                      │
-                     ├── 视频样本 PTS 偏移
-                     ├── 音频样本 PTS 偏移
-                     └── MediaMuxer
-                              │
-                              ▼
-                    VideoComposition_*.mp4
+                     ▼
+               MediaMuxer
+                     ▲
+              一个 AAC Encoder
+                     ▲
+        PCM decode → 重采样/补静音
+```
+
+视频 PTS：
+
+```text
+Clip 1:
+    outputPts = sourcePts - clip1Start
+
+Clip 2:
+    outputPts = accumulatedEnd + (sourcePts - clip2Start)
+```
+
+音频 PTS：
+
+```text
+Clip 1:
+    outputPts = sourcePcmPts - clip1Start
+
+Clip 2:
+    outputPts = clip1Duration + (sourcePcmPts - clip2Start)
 ```
 
 ---
@@ -204,22 +246,20 @@ VideoExporter                VideoExporter
 
 ```text
 最多 2 个 Clip
-两段之间硬切
-中间文件需要相同编码规格
-视频宽高/编码 mime 必须一致
-音频采样率必须一致
+两段之间硬切，无转场
+第一段显示尺寸作为 OutputSpec 宽高
+第二段不同宽高使用 GL letterbox
+音频统一重采样到第一段 sampleRate/channelCount
+缺失音频的 Clip 补静音
 ```
 
-不满足时导出失败，不会静默生成错误文件。
-
-后续可扩展：
+不做：
 
 ```text
-统一缩放到 OutputSpec
-不同分辨率的 GL letterbox
-无音频 Clip 补静音
 转场
-多段 Clip
+BGM
+多轨叠加
+滤镜/遮罩
 ```
 
 ---
@@ -238,14 +278,24 @@ Android 17
 
 ```text
 Photo Picker 最多选择 2 个视频
-两条缩略图轨道
-16dp 左右边距 / 12dp 轨道间距
-黄色边框左右拖动
-两段独立裁剪
+两个 Clip 统一为一行横向时间轴
+16dp 左右边距 / 12dp Clip 段间距
+缩放条折叠/展开到 3.4x
+横向滚动
+只有 active Clip 显示黄色边框
+选中 Clip 后左右裁剪
 合成导出成功
 ```
 
 合成结果：
+
+```text
+VideoComposition_20261203_095052.mp4
+duration = 3471ms
+size = 2,552,437
+```
+
+历史结果（双轨版本）：
 
 ```text
 VideoComposition_20261202_172031.mp4
@@ -259,8 +309,6 @@ size = 3,350,750
 2154.mp4 1080×1920 3.447s
 2153.mp4 1080×1920 3.447s
 ```
-
-裁剪后两段合成输出约 4.7s，符合两段裁剪时长之和。
 
 ---
 

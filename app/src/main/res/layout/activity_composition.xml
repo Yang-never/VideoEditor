@@ -39,7 +39,7 @@
             android:visibility="gone" />
     </FrameLayout>
 
-    <!-- 两条独立缩略图轨道：左右 16dp，轨道间 12dp -->
+    <!-- 一行横向时间轴：内部可滚动、可缩放 -->
     <LinearLayout
         android:id="@+id/trackContainer"
         android:layout_width="match_parent"
@@ -50,20 +50,66 @@
         android:paddingTop="8dp"
         android:paddingBottom="8dp">
 
-        <com.videopreview.ui.ThumbnailTrackView
-            android:id="@+id/clipTrack1"
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="64dp" />
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <Space
-            android:id="@+id/trackGap"
-            android:layout_width="match_parent"
-            android:layout_height="12dp" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="缩放"
+                android:textColor="@color/info_bar_text"
+                android:textSize="12sp" />
 
-        <com.videopreview.ui.ThumbnailTrackView
-            android:id="@+id/clipTrack2"
+            <SeekBar
+                android:id="@+id/compositionZoomBar"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:max="100"
+                android:progress="0" />
+
+            <TextView
+                android:id="@+id/zoomLabel"
+                android:layout_width="48dp"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:text="折叠"
+                android:textColor="@color/info_bar_text"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <HorizontalScrollView
+            android:id="@+id/timelineScroll"
             android:layout_width="match_parent"
-            android:layout_height="64dp" />
+            android:layout_height="64dp"
+            android:fillViewport="false"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/timelineContent"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:orientation="horizontal">
+
+                <com.videopreview.ui.ThumbnailTrackView
+                    android:id="@+id/clipTrack1"
+                    android:layout_width="1dp"
+                    android:layout_height="64dp" />
+
+                <Space
+                    android:id="@+id/trackGap"
+                    android:layout_width="12dp"
+                    android:layout_height="match_parent" />
+
+                <com.videopreview.ui.ThumbnailTrackView
+                    android:id="@+id/clipTrack2"
+                    android:layout_width="1dp"
+                    android:layout_height="64dp" />
+            </LinearLayout>
+        </HorizontalScrollView>
     </LinearLayout>
 
     <LinearLayout

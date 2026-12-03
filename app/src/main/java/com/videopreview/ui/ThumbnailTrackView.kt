@@ -39,6 +39,7 @@ class ThumbnailTrackView @JvmOverloads constructor(
     private var progress: Float = 0f
     private var selectionStart: Float = 0f
     private var selectionEnd: Float = 1f
+    private var clipSelected = false
     private var onSeekListener: ((progress: Float, isFinal: Boolean) -> Unit)? = null
     private var onTrimChangedListener: ((start: Float, end: Float, isFinal: Boolean) -> Unit)? = null
     private var downX: Float = 0f
@@ -114,6 +115,12 @@ class ThumbnailTrackView @JvmOverloads constructor(
     }
 
     /** 设置黄色导出区间，start/end 为 0..1。 */
+    fun setClipSelected(selected: Boolean) {
+        if (clipSelected == selected) return
+        clipSelected = selected
+        invalidate()
+    }
+
     fun setSelection(start: Float, end: Float) {
         val safeStart = start.coerceIn(0f, 1f)
         val safeEnd = end.coerceIn(0f, 1f)
@@ -181,8 +188,10 @@ class ThumbnailTrackView @JvmOverloads constructor(
                 canvas.drawBitmap(cache, 0f, 0f, null)
             }
         }
-        drawTrimSelection(canvas)
-        drawCursor(canvas)
+        if (clipSelected) {
+            drawTrimSelection(canvas)
+            drawCursor(canvas)
+        }
     }
 
     private fun drawTrimSelection(canvas: Canvas) {
@@ -359,7 +368,7 @@ class ThumbnailTrackView @JvmOverloads constructor(
     }
 
     private fun hitTrimHandle(x: Float): DragMode {
-        if (width <= 0) {
+        if (width <= 0 || !clipSelected) {
             return DragMode.CURSOR
         }
         val leftX = selectionStart * width

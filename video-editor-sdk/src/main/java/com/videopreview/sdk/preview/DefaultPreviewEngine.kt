@@ -79,7 +79,12 @@ class DefaultPreviewEngine(
         positionJob?.cancel()
         positionJob = scope.launch {
             while (isActive) {
-                mutableEvents.tryEmit(PreviewEvent.Position(pipeline.currentPositionUs()))
+                val positionUs = runCatching {
+                    pipeline.currentPositionUs()
+                }.getOrNull()
+                if (positionUs != null) {
+                    mutableEvents.tryEmit(PreviewEvent.Position(positionUs))
+                }
                 delay(16L)
             }
         }
