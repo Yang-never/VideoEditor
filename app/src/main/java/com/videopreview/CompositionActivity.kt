@@ -76,6 +76,7 @@ class CompositionActivity : AppCompatActivity() {
     private var displayedProgress = 0f
     private var renderedSignature: String? = null
     private var lastTimelineLayoutKey: String? = null
+    private var loadedThumbnailSignature: String? = null
     private var zoomProgress = 0
     private val thumbnailJobs = mutableMapOf<String, Job>()
 
@@ -163,34 +164,62 @@ class CompositionActivity : AppCompatActivity() {
         updateZoomLabel()
 
         track1.setOnTrimChangedListener { start, end, _ ->
-            val clip = editor?.state?.value?.composition?.clips?.getOrNull(0) ?: return@setOnTrimChangedListener
-            editor?.setClipTrim(
-                clip.id,
-                TimeRange.fromProgress(start, end, clip.metadata.durationUs),
-            )
+            onClipTrimChanged(0, track1, start, end)
         }
         track2.setOnTrimChangedListener { start, end, _ ->
-            val clip = editor?.state?.value?.composition?.clips?.getOrNull(1) ?: return@setOnTrimChangedListener
-            editor?.setClipTrim(
-                clip.id,
-                TimeRange.fromProgress(start, end, clip.metadata.durationUs),
-            )
+            onClipTrimChanged(1, track2, start, end)
         }
 
         // 轻点轨道：切换当前预览的 Clip；裁剪把手拖动不会触发这条回调。
-        track1.setOnSeekListener { _, isFinal ->
-            if (isFinal) {
-                editor?.state?.value?.composition?.clips?.getOrNull(0)?.let {
-                    editor?.selectClip(it.id)
-                }
-            }
+        track1.setOnSeekListener { progress, isFinal ->
+            onTrackSeek(0, track1, progress, isFinal)
         }
-        track2.setOnSeekListener { _, isFinal ->
-            if (isFinal) {
-                editor?.state?.value?.composition?.clips?.getOrNull(1)?.let {
-                    editor?.selectClip(it.id)
-                }
-            }
+        track2.setOnSeekListener { progress, isFinal ->
+            onTrackSeek(1, track2, progress, isFinal)
+        }
+    }
+
+    private fun onTrackSeek(
+        index: Int,
+        track: ThumbnailTrackView,
+        progress: Float,
+        isFinal: Boolean,
+    ) {
+        val current = editor?.state?.value ?: return
+        val clip = current.composition.clips.getOrNull(index) ?: return
+        val targetUs = (clip.metadata.durationUs * progress.coerceIn(0f, 1f)).toLong()
+
+        if (current.activeClipId != clip.id) {
+            if (!isFinal) return
+            editor?.selectClip(clip.id)
+        }
+        editor?.seekTo(targetUs, isFinal)
+        if (isFinal) {
+            track.setProgress(progress)
+        }
+    }
+
+    private fun onClipTrimChanged(
+        index: Int,
+        track: ThumbnailTrackView,
+        start: Float,
+        end: Float,
+    ) {
+        val current = editor?.state?.value ?: return
+        val clip = current.composition.clips.getOrNull(index) ?: return
+        val durationUs = clip.metadata.durationUs
+        if (durationUs <= 0L) return
+
+        editor?.setClipTrim(
+            clip.id,
+            TimeRange.fromProgress(start, end, durationUs),
+        )
+
+        // 黄框收紧后，把游标夹到区间内，并预览游标对应的帧。
+        val cursorProgress = track.progress().coerceIn(start, end)
+        track.setProgress(cursorProgress)
+        if (current.activeClipId == clip.id) {
+            editor?.seekTo((durationUs * cursorProgress).toLong(), true)
         }
     }
 
@@ -250,6 +279,9 @@ class CompositionActivity : AppCompatActivity() {
 
         track1.setClipSelected(state.activeClipId == clips.getOrNull(0)?.id)
         track2.setClipSelected(state.activeClipId == clips.getOrNull(1)?.id)
+        // 20% 叠加时，选中 Clip 必须在最上层，避免它的右把手被另一个 Clip 盖住。
+        track1.translationZ = if (state.activeClipId == clips.getOrNull(0)?.id) 1f else 0f
+        track2.translationZ = if (state.activeClipId == clips.getOrNull(1)?.id) 1f else 0f
 
         trackGap.visibility = if (clips.size >= 2) View.VISIBLE else View.GONE
         track2.visibility = if (clips.size >= 2) View.VISIBLE else View.GONE
@@ -309,6 +341,7 @@ class CompositionActivity : AppCompatActivity() {
         configureTrack(track2, clips.getOrNull(1))
         lastTimelineLayoutKey = null
         applyTimelineLayout(clips)
+        loadThumbnailsOnce(clips)
     }
 
     private fun configureTrack(track: ThumbnailTrackView, clip: EditorClip?) {
@@ -382,11 +415,39 @@ class CompositionActivity : AppCompatActivity() {
         timelineContent.requestLayout()
         updateZoomLabel()
 
+    }
+
+    private fun loadThumbnailsOnce(clips: List<EditorClip>) {
+        val signature = clips.joinToString("|") {
+            "${it.id}:${it.metadata.durationUs}"
+        }
+        if (signature == loadedThumbnailSignature) return
+        loadedThumbnailSignature = signature
+
+        val viewport = (
+            timelineScroll.width.takeIf { it > 0 }
+                ?: resources.displayMetrics.widthPixels
+        ).toFloat()
+        val gapPx = resources.displayMetrics.density * 12f
+        val totalSeconds = clips.sumOf { it.metadata.durationUs }
+            .toDouble()
+            .div(1_000_000.0)
+            .coerceAtLeast(0.001)
+        val basePxPerSecond =
+            ((viewport - if (clips.size >= 2) gapPx else 0f)
+                .coerceAtLeast(1f)) / totalSeconds
+
         clips.getOrNull(0)?.let { clip ->
-            track1.post { loadThumbnails(clip, track1) }
+            val width = (clip.metadata.durationUs / 1_000_000.0 * basePxPerSecond)
+                .roundToInt()
+                .coerceAtLeast(1)
+            track1.post { loadThumbnails(clip, track1, width) }
         }
         clips.getOrNull(1)?.let { clip ->
-            track2.post { loadThumbnails(clip, track2) }
+            val width = (clip.metadata.durationUs / 1_000_000.0 * basePxPerSecond)
+                .roundToInt()
+                .coerceAtLeast(1)
+            track2.post { loadThumbnails(clip, track2, width) }
         }
     }
 
@@ -398,11 +459,15 @@ class CompositionActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadThumbnails(clip: EditorClip, track: ThumbnailTrackView) {
-        val width = track.width
+    private fun loadThumbnails(
+        clip: EditorClip,
+        track: ThumbnailTrackView,
+        requestedWidth: Int = 0,
+    ) {
+        val width = requestedWidth.takeIf { it > 0 } ?: track.width
         val height = track.height
         if (width <= 0 || height <= 0 || clip.metadata.durationUs <= 0L) {
-            track.post { loadThumbnails(clip, track) }
+            track.post { loadThumbnails(clip, track, requestedWidth) }
             return
         }
 

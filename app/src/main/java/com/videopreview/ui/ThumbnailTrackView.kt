@@ -115,6 +115,8 @@ class ThumbnailTrackView @JvmOverloads constructor(
     }
 
     /** 设置黄色导出区间，start/end 为 0..1。 */
+    fun progress(): Float = progress
+
     fun setClipSelected(selected: Boolean) {
         if (clipSelected == selected) return
         clipSelected = selected
@@ -126,6 +128,7 @@ class ThumbnailTrackView @JvmOverloads constructor(
         val safeEnd = end.coerceIn(0f, 1f)
         selectionStart = min(safeStart, safeEnd - trimMinGap).coerceAtLeast(0f)
         selectionEnd = max(safeEnd, selectionStart + trimMinGap).coerceAtMost(1f)
+        progress = progress.coerceIn(selectionStart, selectionEnd)
         invalidate()
     }
 
@@ -390,6 +393,7 @@ class ThumbnailTrackView @JvmOverloads constructor(
         } else {
             selectionEnd = position.coerceIn(selectionStart + trimMinGap, 1f)
         }
+        progress = progress.coerceIn(selectionStart, selectionEnd)
         invalidate()
     }
 

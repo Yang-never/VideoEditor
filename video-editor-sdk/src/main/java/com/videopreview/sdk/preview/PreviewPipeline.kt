@@ -189,6 +189,10 @@ class PreviewPipeline(
         }
 
         try {
+            // 切换 Clip / 重新 attach 前必须先释放旧 pipeline，
+            // 否则旧 AudioTrack、Decoder、EGL 会和新的实例同时存在。
+            releasePlaybackResources()
+
             val core = EglCore()
             core.makeCurrentOffscreen()
             eglCore = core
@@ -250,6 +254,17 @@ class PreviewPipeline(
 
             listener?.onPipelineError("启动预览失败：${exception.message}")
         }
+    }
+
+    private fun releasePlaybackResources() {
+        runCatching { audioPlayer?.release() }
+        audioPlayer = null
+        runCatching { videoDecoder?.release() }
+        videoDecoder = null
+        runCatching { textureRenderer?.release() }
+        textureRenderer = null
+        runCatching { eglCore?.release() }
+        eglCore = null
     }
 
     private val audioListener = object : AudioPlayer.Listener {

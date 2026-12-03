@@ -117,6 +117,35 @@ HorizontalScrollView
              超出屏幕时横向滚动
 ```
 
+缩略图加载时机：
+
+```text
+进入 CompositionActivity
+  → 两个 Clip 的缩略图各加载一次
+  → 缩放条只改变 width / translationX
+  → 不再调用 ThumbnailEngine.load()
+```
+
+选中层级：
+
+```text
+active Clip 的 translationZ = 1
+其他 Clip translationZ = 0
+→ 叠加时选中 Clip 的黄色把手不会被另一个 Clip 盖住
+```
+
+游标与裁剪：
+
+```text
+点击轨道
+  → activeClipId
+  → PreviewEngine.seekTo(cursorUs)
+
+拖动黄色边框收紧
+  → 游标 clamp 到 [selectionStart, selectionEnd]
+  → PreviewEngine.seekTo(clampedCursorUs)
+```
+
 轨道尺寸：
 
 ```text
