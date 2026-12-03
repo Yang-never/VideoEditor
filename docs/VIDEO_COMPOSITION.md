@@ -290,7 +290,7 @@ Photo Picker 最多选择 2 个视频
 合成结果：
 
 ```text
-VideoComposition_20261203_095052.mp4
+VideoComposition_20261203_095736.mp4
 duration = 3471ms
 size = 2,552,437
 ```
