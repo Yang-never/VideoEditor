@@ -40,6 +40,7 @@ class ThumbnailTrackView @JvmOverloads constructor(
     private var selectionStart: Float = 0f
     private var selectionEnd: Float = 1f
     private var clipSelected = false
+    private var interactive = true
     private var onSeekListener: ((progress: Float, isFinal: Boolean) -> Unit)? = null
     private var onTrimChangedListener: ((start: Float, end: Float, isFinal: Boolean) -> Unit)? = null
     private var downX: Float = 0f
@@ -116,6 +117,13 @@ class ThumbnailTrackView @JvmOverloads constructor(
 
     /** 设置黄色导出区间，start/end 为 0..1。 */
     fun progress(): Float = progress
+
+    /** 只读缩略图模式下关闭触摸，让外层 HorizontalScrollView 处理滚动。 */
+    fun setInteractive(enabled: Boolean) {
+        interactive = enabled
+        isClickable = enabled
+        isFocusable = enabled
+    }
 
     fun setClipSelected(selected: Boolean) {
         if (clipSelected == selected) return
@@ -304,7 +312,7 @@ class ThumbnailTrackView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!isEnabled) {
+        if (!isEnabled || !interactive) {
             return false
         }
         when (event.actionMasked) {

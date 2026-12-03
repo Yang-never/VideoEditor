@@ -10,7 +10,7 @@
 ```text
 app/
 ├── MainActivity.kt              Photo Picker(max 2)
-├── CompositionActivity.kt       单行时间轴 + 缩放裁剪 + 合成导出
+├── CompositionActivity.kt       单行缩略图 + 横向滚动 + 合成导出
 ├── PreviewActivity.kt           原单视频预览，保留
 ├── ui/ThumbnailTrackView.kt     单行时间轴中的 Clip 段
 └── res/layout/
@@ -82,11 +82,11 @@ data class EditorState(
 |                VideoPreviewView                      |
 |                                                      |
 +------------------------------------------------------+
-| 缩放 [------o----------------------------] 折叠/3.4x |
 |  16dp                                                |
+|  HorizontalScrollView                                |
 |  +----------------+ 12dp +----------------+          |
 |  | Clip 1 缩略图   |      | Clip 2 缩略图   |          |
-|  | 选中才有黄框     |      | 选中才有黄框     |          |
+|  | 可横向滚动       |      | 可横向滚动       |          |
 |  +----------------+      +----------------+          |
 |  16dp                                                |
 +------------------------------------------------------+
@@ -94,76 +94,42 @@ data class EditorState(
 +------------------------------------------------------+
 ```
 
-两条 Clip 现在统一在**一行横向时间轴**中：
+当前 UI 只保留：
 
 ```text
-HorizontalScrollView
-└── LinearLayout(horizontal)
-    ├── ThumbnailTrackView(clip_0)
-    ├── Space(12dp)
-    └── ThumbnailTrackView(clip_1)
+两个 Clip 的缩略图
+一行横向时间轴
+HorizontalScrollView 横向滚动
+播放 / 静音 / 合成导出 / 循环
 ```
 
-缩放：
+已移除：
 
 ```text
-缩放条 0%   → 折叠
-             两个 Clip 的水平位置错开 20%
-             即 Clip 2 覆盖 Clip 1 的 20% 区域
-
-缩放条 100% → 完全展开到 4x
-             两个 Clip 不叠加
-             中间保留 12dp 间距
-             超出屏幕时横向滚动
-```
-
-缩略图加载时机：
-
-```text
-进入 CompositionActivity
-  → 两个 Clip 的缩略图各加载一次
-  → 缩放条只改变 width / translationX
-  → 不再调用 ThumbnailEngine.load()
-```
-
-选中层级：
-
-```text
-active Clip 的 translationZ = 1
-其他 Clip translationZ = 0
-→ 叠加时选中 Clip 的黄色把手不会被另一个 Clip 盖住
-```
-
-游标与裁剪：
-
-```text
-点击轨道
-  → activeClipId
-  → PreviewEngine.seekTo(cursorUs)
-
-拖动黄色边框收紧
-  → 游标 clamp 到 [selectionStart, selectionEnd]
-  → PreviewEngine.seekTo(clampedCursorUs)
-```
-
-轨道尺寸：
-
-```text
-左右外边距：16dp
-两个 Clip 段间距：12dp
-轨道高度：64dp
-黄色边框：2dp
-```
-
-只有 activeClip 显示：
-
-```text
-黄色边框
+缩放条
+黄色裁剪边框
 左右裁剪把手
 游标
+Clip 选中切换
+20% 叠加
 ```
 
-未选中的 Clip 只显示缩略图，不绘制黄色边框。
+缩略图使用固定横向比例：
+
+```text
+120dp / 秒
+```
+
+因此两个 3.4 秒 Clip 的总宽度会超过屏幕，需要横向滚动查看。
+
+缩略图在进入 CompositionActivity 时各加载一次：
+
+```text
+loadThumbnailsOnce(clip0)
+loadThumbnailsOnce(clip1)
+```
+
+之后不再因为布局变化重新加载。
 
 ---
 
@@ -183,15 +149,15 @@ EditorCommand.CompositionLoaded
         │
         ├── composition.clips
         ├── activeClipId = clip0
-        └── PreviewEngine.attach(clip0.source)
+        ├── PreviewEngine.attach(clip0)
+        └── 两个缩略图轨道
 ```
 
-拖动轨道：
+UI 不再发送：
 
 ```text
-ThumbnailTrackView
-  → EditorCommand.ClipTrimChanged(clipId, range)
-  → EditorState.composition.clips[i].trim
+SelectClip
+ClipTrimChanged
 ```
 
 合成：
@@ -312,30 +278,20 @@ Android 17
 已验证：
 
 ```text
-Photo Picker 最多选择 2 个视频
-两个 Clip 统一为一行横向时间轴
-16dp 左右边距 / 12dp Clip 段间距
-缩放条折叠/展开到 3.4x
-横向滚动
-只有 active Clip 显示黄色边框
-选中 Clip 后左右裁剪
+Photo Picker 选择两个视频
+两个 Clip 缩略图在同一行
+固定横向比例
+HorizontalScrollView 横向滚动
+无黄色边框 / 无缩放条 / 无游标
 合成导出成功
 ```
 
-合成结果：
+最新合成结果：
 
 ```text
-VideoComposition_20261203_095736.mp4
-duration = 3471ms
-size = 2,552,437
-```
-
-历史结果（双轨版本）：
-
-```text
-VideoComposition_20261202_172031.mp4
-duration = 4745ms
-size = 3,350,750
+VideoComposition_20261203_154710.mp4
+duration = 6968ms
+size = 5,729,753
 ```
 
 两段源视频：
@@ -344,6 +300,8 @@ size = 3,350,750
 2154.mp4 1080×1920 3.447s
 2153.mp4 1080×1920 3.447s
 ```
+
+完整两段合成输出约 6.9 秒。
 
 ---
 
@@ -354,5 +312,5 @@ SDK 不持有 Activity
 UI 轨道留在 app
 SDK 只提供 EditorClip / CompositionState / CompositionExportEngine
 合成 PTS 由 SDK 处理
-UI 只负责选择区间
+UI 只负责选择两段视频
 ```
