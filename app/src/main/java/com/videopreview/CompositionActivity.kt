@@ -370,6 +370,14 @@ class CompositionActivity : AppCompatActivity() {
             track2.layoutParams = track2.layoutParams.apply {
                 width = widths[1]
             }
+            // 0%：两个 Clip 水平错开 20% 叠加
+            // 100%：完全展开，中间保留 12dp 间距
+            val overlapFraction = (1f - zoomProgress / 100f) * 0.2f
+            track2.translationX = -(
+                widths[0] * overlapFraction + gapPx
+            )
+        } else {
+            track2.translationX = 0f
         }
         timelineContent.requestLayout()
         updateZoomLabel()
