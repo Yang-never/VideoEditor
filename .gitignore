@@ -10,3 +10,5 @@
 .externalNativeBuild
 .cxx
 local.properties/video-editor-sdk/build
+docs/csdn/
+.github_token
