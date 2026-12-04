@@ -12,3 +12,10 @@
 local.properties/video-editor-sdk/build
 docs/csdn/
 .github_token
+/video-editor-sdk/build/
+/app/build/
+/audiopreview/build/
+/.gradle/
+/.idea/
+docs/csdn/
+.github_token
