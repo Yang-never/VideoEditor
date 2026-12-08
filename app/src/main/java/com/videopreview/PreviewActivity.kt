@@ -64,7 +64,6 @@ class PreviewActivity : AppCompatActivity() {
     private lateinit var transformView: TransformCropView
     private lateinit var rotateButton: Button
     private lateinit var mirrorButton: Button
-    private lateinit var cropButton: Button
     private lateinit var resetTransformButton: Button
 
     private var editor: VideoEditor? = null
@@ -139,10 +138,9 @@ class PreviewActivity : AppCompatActivity() {
         transformView = findViewById(R.id.transformView)
         rotateButton = findViewById(R.id.rotateButton)
         mirrorButton = findViewById(R.id.mirrorButton)
-        cropButton = findViewById(R.id.cropButton)
         resetTransformButton = findViewById(R.id.resetTransformButton)
 
-        transformView.onMatrixChanged = { matrix -> editor?.setTransform(matrix) }
+        transformView.onMatrixChanged = { matrix -> editor?.setExportTransform(matrix) }
         transformView.onPreviewMatrixChanged = { matrix ->
             editor?.setPreviewTransform(matrix)
         }
@@ -158,7 +156,6 @@ class PreviewActivity : AppCompatActivity() {
         }
         rotateButton.isEnabled = false
         mirrorButton.isEnabled = false
-        cropButton.setOnClickListener { transformView.applyCrop() }
         resetTransformButton.setOnClickListener { transformView.reset() }
 
         thumbnailTrack.setOnSeekListener { progress, isFinal ->

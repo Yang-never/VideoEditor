@@ -39,6 +39,9 @@ sealed interface EditorCommand {
     /** 只影响预览、不影响导出矩阵。 */
     data class PreviewOnlyTransformChanged(val matrix: FloatArray?) : EditorCommand
 
+    /** 只更新导出矩阵；裁剪框选中的内容由接入工程生成。 */
+    data class ExportTransformChanged(val matrix: FloatArray?) : EditorCommand
+
     data object ExportClicked : EditorCommand
     data class ExportProgress(val percent: Int) : EditorCommand
     data class ExportSucceeded(

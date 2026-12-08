@@ -144,6 +144,10 @@ class VideoEditor(
         dispatch(EditorCommand.PreviewOnlyTransformChanged(matrix))
     }
 
+    fun setExportTransform(matrix: FloatArray?) {
+        dispatch(EditorCommand.ExportTransformChanged(matrix))
+    }
+
     // ---------------------------------------------------------------------
     // Unified synchronous dispatch
     // ---------------------------------------------------------------------
@@ -204,6 +208,10 @@ class VideoEditor(
 
                 is EditorCommand.PreviewOnlyTransformChanged -> {
                     previewEngine?.setTransform(command.matrix?.copyOf())
+                }
+
+                is EditorCommand.ExportTransformChanged -> {
+                    previewTransform = command.matrix?.copyOf()
                 }
 
                 EditorCommand.ExportClicked -> handleExportClicked()

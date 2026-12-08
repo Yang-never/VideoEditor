@@ -101,17 +101,6 @@
             android:textSize="12sp" />
 
         <Button
-            android:id="@+id/cropButton"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:layout_weight="1"
-            android:minWidth="0dp"
-            android:text="@string/btn_crop"
-            android:textAllCaps="false"
-            android:textSize="12sp" />
-
-        <Button
             android:id="@+id/resetTransformButton"
             android:layout_width="0dp"
             android:layout_height="wrap_content"

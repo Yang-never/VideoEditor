@@ -1,4 +1,4 @@
-﻿package com.videopreview.ui
+package com.videopreview.ui
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
@@ -93,9 +93,6 @@ class TransformCropView @JvmOverloads constructor(
     private val cropPreviewBase = Matrix()
     private val cropPreviewStartRect = RectF()
     private val gestureStartMatrix = Matrix()
-    private val baseMatrix = Matrix()
-    private var baseScale = 1f
-    private val cropBoundsAtDragStart = RectF()
     private val cornerPoints = FloatArray(8)
     private val startValues = FloatArray(9)
     private val targetValues = FloatArray(9)
@@ -406,8 +403,6 @@ class TransformCropView @JvmOverloads constructor(
         )
         cropDrawRotation = 0f
         gestureStartScale = 1f
-        baseMatrix.set(screenMatrix)
-        baseScale = currentScale()
         orientationQuarterTurns = 0
     }
 
@@ -422,6 +417,26 @@ class TransformCropView @JvmOverloads constructor(
     private fun emitMatrix() {
         if (!initialized) return
         screenMatrix.getValues(matrixValues)
+        val exportValues = if (
+            cropRect.width() > 1f &&
+            cropRect.height() > 1f &&
+            contentWidth > 1f &&
+            contentHeight > 1f
+        ) {
+            CropTransformSdk.buildCropScreenMatrix(
+                base = matrixValues,
+                contentLeft = contentLeft,
+                contentTop = contentTop,
+                contentWidth = contentWidth,
+                contentHeight = contentHeight,
+                cropLeft = cropRect.left,
+                cropTop = cropRect.top,
+                cropRight = cropRect.right,
+                cropBottom = cropRect.bottom,
+            )
+        } else {
+            matrixValues.copyOf()
+        }
 
         // screenMatrix 杈撳叆鏄?content NDC锛岃緭鍑烘槸 view 鍍忕礌锛?
         // 杩欓噷鎹㈢畻涓?content-relative NDC锛孲DK 鍐嶆寜瑙嗛瀹介珮姣斿仛 letterbox銆?
@@ -432,15 +447,15 @@ class TransformCropView @JvmOverloads constructor(
         val leftTerm = 1f + 2f * contentLeft / contentWidth
         val topTerm = 1f + 2f * contentTop / contentHeight
         ndcMatrix.fill(0f)
-        ndcMatrix[0] = sx * matrixValues[0] - leftTerm * matrixValues[6]
-        ndcMatrix[4] = sx * matrixValues[1] - leftTerm * matrixValues[7]
-        ndcMatrix[12] = sx * matrixValues[2] - leftTerm * matrixValues[8]
-        ndcMatrix[1] = sy * matrixValues[3] + topTerm * matrixValues[6]
-        ndcMatrix[5] = sy * matrixValues[4] + topTerm * matrixValues[7]
-        ndcMatrix[13] = topTerm * matrixValues[8] + sy * matrixValues[5]
-        ndcMatrix[3] = matrixValues[6]
-        ndcMatrix[7] = matrixValues[7]
-        ndcMatrix[15] = matrixValues[8]
+        ndcMatrix[0] = sx * exportValues[0] - leftTerm * exportValues[6]
+        ndcMatrix[4] = sx * exportValues[1] - leftTerm * exportValues[7]
+        ndcMatrix[12] = sx * exportValues[2] - leftTerm * exportValues[8]
+        ndcMatrix[1] = sy * exportValues[3] + topTerm * exportValues[6]
+        ndcMatrix[5] = sy * exportValues[4] + topTerm * exportValues[7]
+        ndcMatrix[13] = topTerm * exportValues[8] + sy * exportValues[5]
+        ndcMatrix[3] = exportValues[6]
+        ndcMatrix[7] = exportValues[7]
+        ndcMatrix[15] = exportValues[8]
 
         onMatrixChanged?.invoke(ndcMatrix.copyOf())
 
@@ -465,7 +480,7 @@ class TransformCropView @JvmOverloads constructor(
         super.onDraw(canvas)
         if (!initialized) return
         drawCropMask(canvas)
-        // Debug: skip crop rotation; keep overlay in screen space.
+
         canvas.save()
 
         if (cropGestureActive) {
@@ -520,8 +535,6 @@ class TransformCropView @JvmOverloads constructor(
                     cropGestureActive = true
                     cropPreviewBase.set(screenMatrix)
                     cropPreviewStartRect.set(cropRect)
-                    val b = contentBounds(screenMatrix)
-                    cropBoundsAtDragStart.set(b[0], b[1], b[2], b[3])
                 }
                 return true
             }
@@ -732,8 +745,8 @@ class TransformCropView @JvmOverloads constructor(
         if (width <= 0f || height <= 0f) return
 
         val scaleNow = currentScale()
-        if (scaleNow < baseScale - 0.001f) {
-            animateMatrixTo(baseMatrix, 220L)
+        if (scaleNow < gestureStartScale - 0.001f) {
+            animateMatrixTo(gestureStartMatrix, 220L)
             return
         }
         val targetMatrix = Matrix(screenMatrix)
@@ -841,13 +854,8 @@ class TransformCropView @JvmOverloads constructor(
     }
 
     private fun moveCrop(x: Float, y: Float) {
-        val b = cropBoundsAtDragStart
-        val leftBound = if (b.isEmpty) contentLeft else b.left
-        val rightBound = if (b.isEmpty) contentLeft + contentWidth else b.right
-        val topBound = if (b.isEmpty) contentTop else b.top
-        val bottomBound = if (b.isEmpty) contentTop + contentHeight else b.bottom
-        val safeX = x.coerceIn(leftBound, rightBound)
-        val safeY = y.coerceIn(topBound, bottomBound)
+        val safeX = x.coerceIn(contentLeft, contentLeft + contentWidth)
+        val safeY = y.coerceIn(contentTop, contentTop + contentHeight)
         when (activeHandle) {
             0 -> {
                 cropRect.left = safeX.coerceAtMost(cropRect.right - MIN_CROP_SIZE)
