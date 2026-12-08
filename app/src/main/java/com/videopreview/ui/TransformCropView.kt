@@ -458,6 +458,7 @@ class TransformCropView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        android.util.Log.e("GREENDBG", "draw")
         if (!initialized) return
         drawCropMask(canvas)
 
