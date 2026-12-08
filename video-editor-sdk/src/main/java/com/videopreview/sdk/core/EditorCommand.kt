@@ -29,6 +29,16 @@ sealed interface EditorCommand {
 
     data class TrimChanged(val range: TimeRange) : EditorCommand
 
+    /**
+     * 预览/导出变换矩阵：接入工程计算 content-relative NDC 矩阵，
+     * SDK 只透传给 PreviewEngine 和导出路径。
+     * 不写入 EditorState，避免每次手势都复制一份状态。
+     */
+    data class PreviewTransformChanged(val matrix: FloatArray?) : EditorCommand
+
+    /** 只影响预览、不影响导出矩阵。 */
+    data class PreviewOnlyTransformChanged(val matrix: FloatArray?) : EditorCommand
+
     data object ExportClicked : EditorCommand
     data class ExportProgress(val percent: Int) : EditorCommand
     data class ExportSucceeded(

@@ -397,7 +397,8 @@ class ThumbnailTrackView @JvmOverloads constructor(
             return
         }
         val index = (x / (slotWidth + gapPx)).toInt().coerceIn(0, count - 1)
-        progress = (index + 0.5f) / count
+        progress = ((index + 0.5f) / count)
+            .coerceIn(selectionStart, selectionEnd)
         invalidate()
     }
 
@@ -407,7 +408,9 @@ class ThumbnailTrackView @JvmOverloads constructor(
     }
 
     private fun updateProgressFromX(x: Float) {
-        progress = (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)
+        // 游标只能移动到黄色导出区间内，不能在整个视频时间轴上乱跑。
+        val raw = (x / width.coerceAtLeast(1)).coerceIn(0f, 1f)
+        progress = raw.coerceIn(selectionStart, selectionEnd)
         invalidate()
     }
 }

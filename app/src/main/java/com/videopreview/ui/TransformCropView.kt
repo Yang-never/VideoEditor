@@ -1,0 +1,870 @@
+﻿package com.videopreview.ui
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Camera
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.View
+import android.view.animation.DecelerateInterpolator
+import com.videopreview.sdk.crop.CropTransformSdk
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * 鎺ュ叆宸ョ▼鎸佹湁鐨勯瑙堝彉鎹笌瑁佸壀妗嗐€?
+ *
+ * SDK 涓嶇煡閬撹繖閲岀殑 crop rect / scale / rotation锛?
+ * 杩欓噷鎶婂畠浠悎鎴愪竴涓?content-relative 4x4 NDC 鐭╅樀锛岄€氳繃 VideoEditor.setTransform() 浜ょ粰 SDK銆?
+ * 棰勮鍜屽鍑洪兘娑堣垂鍚屼竴涓煩闃碉紝SDK 鍙礋璐ｆ寜瑙嗛瀹介珮姣?letterbox銆?
+ *
+ * 鎵嬪娍瑙勫垯锛?
+ * - 鍗曟寚锛氭嫋鍔ㄧ敾闈?
+ * - 鍙屾寚锛氬彧缂╂斁锛屼笉鏃嬭浆
+ * - 鏉炬墜锛氳嫢鐢婚潰鏈鐩?cropRect锛屾寜鏈€杩戣竟鍥炲脊骞剁缉鏀捐ˉ榻?
+ */
+class TransformCropView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+) : View(context, attrs) {
+
+    companion object {
+        private const val HANDLE_RADIUS = 64f
+        private const val MIN_CROP_SIZE = 120f
+    }
+
+    var onMatrixChanged: ((FloatArray) -> Unit)? = null
+    var onPreviewMatrixChanged: ((FloatArray) -> Unit)? = null
+    var onOrientationChanged: ((Boolean) -> Unit)? = null
+
+    private val screenMatrix = Matrix()
+    private val ndcMatrix = FloatArray(16)
+    private val matrixValues = FloatArray(9)
+    private val animationBase = Matrix()
+    private val cropRect = RectF()
+    private val cropPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+        color = Color.WHITE
+    }
+    private val dimPaint = Paint().apply {
+        color = 0x99000000.toInt()
+    }
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.WHITE
+    }
+
+    private var viewWidth = 0
+    private var viewHeight = 0
+    private var videoWidth = 0
+    private var videoHeight = 0
+    private var contentWidth = 0f
+    private var contentHeight = 0f
+    private var contentLeft = 0f
+    private var contentTop = 0f
+    private var contentInset = 0f
+    private var initialized = false
+
+    private var mode = Mode.NONE
+    private var activeHandle = -1
+    private var lastX = 0f
+    private var lastY = 0f
+    private var lastDistance = 0f
+    private var velocityTracker: VelocityTracker? = null
+    private var settleAnimator: ValueAnimator? = null
+    private var motionAnimator: ValueAnimator? = null
+    private var gestureStartScale = 1f
+    private var orientationQuarterTurns = 0
+    private var cropDrawRotation = 0f
+    private val preRotationMatrix = Matrix()
+    private val preRotationCropRect = RectF()
+    private var cropGestureActive = false
+    private val cropPreviewBase = Matrix()
+    private val cropPreviewStartRect = RectF()
+    private val gestureStartMatrix = Matrix()
+    private val cornerPoints = FloatArray(8)
+    private val startValues = FloatArray(9)
+    private val targetValues = FloatArray(9)
+
+    private enum class Mode {
+        NONE,
+        TRANSFORM,
+        CROP,
+    }
+
+    override fun onDetachedFromWindow() {
+        settleAnimator?.cancel()
+        settleAnimator = null
+        motionAnimator?.cancel()
+        motionAnimator = null
+        velocityTracker?.recycle()
+        velocityTracker = null
+        super.onDetachedFromWindow()
+    }
+
+    fun setVideoSize(
+        width: Int,
+        height: Int,
+        surfaceWidth: Int,
+        surfaceHeight: Int,
+        viewportInset: Float = 0f,
+    ) {
+        if (width <= 0 || height <= 0 || surfaceWidth <= 0 || surfaceHeight <= 0) {
+            return
+        }
+        val changed = videoWidth != width ||
+            videoHeight != height ||
+            viewWidth != surfaceWidth ||
+            viewHeight != surfaceHeight
+        videoWidth = width
+        videoHeight = height
+        viewWidth = surfaceWidth
+        viewHeight = surfaceHeight
+        contentInset = viewportInset
+        if (changed || !initialized) {
+            settleAnimator?.cancel()
+            settleAnimator = null
+            resetInternal()
+            initialized = true
+            emitMatrix()
+            invalidate()
+        }
+    }
+
+    fun rotate90() {
+        if (!initialized) return
+        cancelMotion()
+        val cx = contentLeft + contentWidth / 2f
+        val cy = contentTop + contentHeight / 2f
+        // 鏃嬭浆鎸夐挳鏄?0掳 <-> 90掳 鍒囨崲锛屼繚璇佸啀鐐逛竴娆″洖鍒扮珫灞忓師澶у皬銆?
+        val targetTurns = if (orientationQuarterTurns == 0) 1 else 0
+        val deltaAngle = if (targetTurns == 1) 90f else -90f
+        if (targetTurns == 1) {
+            preRotationMatrix.set(screenMatrix)
+            preRotationCropRect.set(cropRect)
+        }
+        animationBase.set(screenMatrix)
+        motionAnimator = ValueAnimator.ofFloat(0f, deltaAngle).apply {
+            duration = 320L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { animator ->
+                val angle = animator.animatedValue as Float
+                screenMatrix.set(animationBase)
+                screenMatrix.postRotate(angle, cx, cy)
+                cropDrawRotation = angle
+                emitMatrix()
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (targetTurns == 0) {
+                        screenMatrix.set(preRotationMatrix)
+                        cropRect.set(preRotationCropRect)
+                    } else {
+                        screenMatrix.set(animationBase)
+                        screenMatrix.postRotate(deltaAngle, cx, cy)
+                        fitRotatedContentToPreview()
+                        fitCropToVisibleContent()
+                    }
+                    cropDrawRotation = 0f
+                    orientationQuarterTurns = targetTurns
+                    emitMatrix()
+                    invalidate()
+                }
+            })
+            start()
+        }
+    }
+
+    /**
+     * 棰勮瀹瑰櫒瀹介珮姣斿垏鎹㈠悗閲嶆柊搴旂敤鏂瑰悜锛岄伩鍏?resize 鏃?reset 鎺夋棆杞€?
+     */
+    fun applyOrientation(rotated: Boolean) {
+        if (!initialized) return
+        orientationQuarterTurns = if (rotated) 1 else 0
+        if (rotated) {
+            screenMatrix.postRotate(
+                90f,
+                contentLeft + contentWidth / 2f,
+                contentTop + contentHeight / 2f,
+            )
+        }
+        // 灏哄宸蹭笌 SurfaceView 瀵归綈锛岃鍓鐩存帴瑕嗙洊鏁翠釜棰勮鐢婚潰銆?
+        fitCropToVisibleContent()
+        emitMatrix()
+        invalidate()
+    }
+
+    fun mirrorHorizontal() {
+        if (!initialized) return
+        cancelMotion()
+        animationBase.set(screenMatrix)
+        val cx = contentLeft + contentWidth / 2f
+        val cy = contentTop + contentHeight / 2f
+        val camera = Camera()
+        motionAnimator = ValueAnimator.ofFloat(0f, 180f).apply {
+            duration = 420L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { animator ->
+                val angle = animator.animatedValue as Float
+                camera.save()
+                camera.rotateY(angle)
+                val cameraMatrix = Matrix()
+                camera.getMatrix(cameraMatrix)
+                camera.restore()
+                cameraMatrix.preTranslate(-cx, -cy)
+                cameraMatrix.postTranslate(cx, cy)
+
+                screenMatrix.set(animationBase)
+                screenMatrix.postConcat(cameraMatrix)
+                emitMatrix()
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    screenMatrix.set(animationBase)
+                    screenMatrix.postScale(-1f, 1f, cx, cy)
+                    centerContentInView()
+                    fitCropToVisibleContent()
+                    emitMatrix()
+                    invalidate()
+                }
+            })
+            start()
+        }
+    }
+
+    private fun cancelMotion() {
+        motionAnimator?.cancel()
+        motionAnimator = null
+    }
+
+    private fun fitRotatedContentToPreview() {
+        val b = contentBounds(screenMatrix)
+        val width = (b[2] - b[0]).coerceAtLeast(1f)
+        val height = (b[3] - b[1]).coerceAtLeast(1f)
+        val centerX = (b[0] + b[2]) / 2f
+        val centerY = (b[1] + b[3]) / 2f
+        val inset = 10f * resources.displayMetrics.density
+        val maxWidth = (viewWidth - 2f * inset).coerceAtLeast(1f)
+        val maxHeight = (viewHeight - 2f * inset).coerceAtLeast(1f)
+        val factor = min(maxWidth / width, maxHeight / height).coerceAtMost(1f)
+        if (factor < 0.999f) {
+            screenMatrix.postScale(factor, factor, centerX, centerY)
+        }
+        centerContentInView()
+    }
+
+    private fun centerContentInView() {
+        val b = contentBounds(screenMatrix)
+        val centerX = (b[0] + b[2]) / 2f
+        val centerY = (b[1] + b[3]) / 2f
+        screenMatrix.postTranslate(
+            viewWidth / 2f - centerX,
+            viewHeight / 2f - centerY,
+        )
+    }
+
+    private fun fitCropToVisibleContent() {
+        val b = contentBounds(screenMatrix)
+        val edge = 0f
+        val left = (b[0] + edge).coerceAtLeast(0f)
+        val top = (b[1] + edge).coerceAtLeast(0f)
+        val right = (b[2] - edge).coerceAtMost(viewWidth.toFloat())
+        val bottom = (b[3] - edge).coerceAtMost(viewHeight.toFloat())
+        if (right - left > 2f && bottom - top > 2f) {
+            cropRect.set(left, top, right, bottom)
+        }
+    }
+
+    private fun currentScale(): Float {
+        screenMatrix.getValues(matrixValues)
+        return hypot(matrixValues[0], matrixValues[3]).coerceAtLeast(0.0001f)
+    }
+
+    fun applyCrop() {
+        if (!initialized || cropRect.width() < 2f || cropRect.height() < 2f) {
+            return
+        }
+        // C * M锛氬厛鎶?crop 妗嗘槧灏勫埌鍐呭鐭╁舰涓績锛屽啀鎸夊唴瀹圭煩褰㈢缉鏀俱€?
+        val base = FloatArray(9)
+        screenMatrix.getValues(base)
+        screenMatrix.setValues(
+            CropTransformSdk.buildCropScreenMatrix(
+                base = base,
+                contentLeft = 0f,
+                contentTop = 0f,
+                contentWidth = viewWidth.toFloat(),
+                contentHeight = viewHeight.toFloat(),
+                cropLeft = cropRect.left,
+                cropTop = cropRect.top,
+                cropRight = cropRect.right,
+                cropBottom = cropRect.bottom,
+            )
+        )
+        cropRect.set(
+            contentLeft,
+            contentTop,
+            contentLeft + contentWidth,
+            contentTop + contentHeight,
+        )
+        emitMatrix()
+        invalidate()
+    }
+
+    fun reset() {
+        if (!initialized) return
+        cancelMotion()
+        settleAnimator?.cancel()
+        val startMatrix = FloatArray(9)
+        val targetMatrix = FloatArray(9)
+        screenMatrix.getValues(startMatrix)
+        val target = Matrix()
+        target.setScale(contentWidth / 2f, -contentHeight / 2f)
+        target.postTranslate(
+            contentLeft + contentWidth / 2f,
+            contentTop + contentHeight / 2f,
+        )
+        target.getValues(targetMatrix)
+        val edge = 0f
+        val startCrop = RectF(cropRect)
+        val targetCrop = RectF(
+            contentLeft + edge,
+            contentTop + edge,
+            contentLeft + contentWidth - edge,
+            contentTop + contentHeight - edge,
+        )
+        motionAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 320L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { animator ->
+                val t = animator.animatedValue as Float
+                val values = FloatArray(9) { index ->
+                    startMatrix[index] + (targetMatrix[index] - startMatrix[index]) * t
+                }
+                screenMatrix.setValues(values)
+                cropRect.set(
+                    startCrop.left + (targetCrop.left - startCrop.left) * t,
+                    startCrop.top + (targetCrop.top - startCrop.top) * t,
+                    startCrop.right + (targetCrop.right - startCrop.right) * t,
+                    startCrop.bottom + (targetCrop.bottom - startCrop.bottom) * t,
+                )
+                emitMatrix()
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    screenMatrix.setValues(targetMatrix)
+                    cropRect.set(targetCrop)
+                    orientationQuarterTurns = 0
+                    gestureStartScale = 1f
+                    emitMatrix()
+                    invalidate()
+                }
+            })
+            start()
+        }
+    }
+
+    private fun resetInternal() {
+        val videoAspect = videoWidth.toFloat() / videoHeight
+        val viewAspect = viewWidth.toFloat() / viewHeight
+        if (videoAspect > viewAspect) {
+            contentWidth = viewWidth.toFloat()
+            contentHeight = viewWidth / videoAspect
+        } else {
+            contentHeight = viewHeight.toFloat()
+            contentWidth = viewHeight * videoAspect
+        }
+        contentLeft = (viewWidth - contentWidth) / 2f
+        contentTop = (viewHeight - contentHeight) / 2f
+
+        screenMatrix.reset()
+        // content NDC -> 灞忓箷鍍忕礌锛泍 杞寸炕杞垚 Android 鐨勫悜涓嬪潗鏍囥€?
+        screenMatrix.setScale(contentWidth / 2f, -contentHeight / 2f)
+        screenMatrix.postTranslate(contentLeft + contentWidth / 2f, contentTop + contentHeight / 2f)
+
+        cropRect.set(
+            contentLeft,
+            contentTop,
+            contentLeft + contentWidth,
+            contentTop + contentHeight,
+        )
+        cropDrawRotation = 0f
+        gestureStartScale = 1f
+        orientationQuarterTurns = 0
+    }
+
+    private fun emitMatrix() {
+        if (!initialized) return
+        screenMatrix.getValues(matrixValues)
+
+        // screenMatrix 杈撳叆鏄?content NDC锛岃緭鍑烘槸 view 鍍忕礌锛?
+        // 杩欓噷鎹㈢畻涓?content-relative NDC锛孲DK 鍐嶆寜瑙嗛瀹介珮姣斿仛 letterbox銆?
+        // 淇濈暀 3x3 perspective 鍒嗛噺 m6/m7锛屾敮鎸?Camera 3D 缈昏浆銆?
+        val sx = 2f / contentWidth
+        val sy = -2f / contentHeight
+        // 鍐呭鐭╁舰鐩稿 viewport 鐨勫綊涓€鍖栧亸绉伙紝鍙備笌閫忚鐭╅樀鐨?w 鍒嗛噺鎹㈢畻銆?
+        val leftTerm = 1f + 2f * contentLeft / contentWidth
+        val topTerm = 1f + 2f * contentTop / contentHeight
+        ndcMatrix.fill(0f)
+        ndcMatrix[0] = sx * matrixValues[0] - leftTerm * matrixValues[6]
+        ndcMatrix[4] = sx * matrixValues[1] - leftTerm * matrixValues[7]
+        ndcMatrix[12] = sx * matrixValues[2] - leftTerm * matrixValues[8]
+        ndcMatrix[1] = sy * matrixValues[3] + topTerm * matrixValues[6]
+        ndcMatrix[5] = sy * matrixValues[4] + topTerm * matrixValues[7]
+        ndcMatrix[13] = topTerm * matrixValues[8] + sy * matrixValues[5]
+        ndcMatrix[3] = matrixValues[6]
+        ndcMatrix[7] = matrixValues[7]
+        ndcMatrix[15] = matrixValues[8]
+
+        onMatrixChanged?.invoke(ndcMatrix.copyOf())
+
+        // 预览使用完整 SurfaceView viewport；这里单独生成 full-viewport NDC 矩阵。
+        val pv = FloatArray(16)
+        val pxs = 2f / viewWidth
+        val pys = -2f / viewHeight
+        pv[0] = pxs * matrixValues[0] - matrixValues[6]
+        pv[4] = pxs * matrixValues[1] - matrixValues[7]
+        pv[12] = pxs * matrixValues[2] - matrixValues[8]
+        pv[1] = pys * matrixValues[3] + matrixValues[6]
+        pv[5] = pys * matrixValues[4] + matrixValues[7]
+        pv[13] = matrixValues[8] + pys * matrixValues[5]
+        pv[3] = matrixValues[6]
+        pv[7] = matrixValues[7]
+        pv[10] = 1f
+        pv[15] = matrixValues[8]
+        onPreviewMatrixChanged?.invoke(pv)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (!initialized) return
+
+        canvas.save()
+        canvas.rotate(
+            cropDrawRotation,
+            contentLeft + contentWidth / 2f,
+            contentTop + contentHeight / 2f,
+        )
+
+        if (cropGestureActive) {
+            val dim = 0x66000000
+            dimPaint.color = dim
+            canvas.drawRect(0f, 0f, cropRect.left, viewHeight.toFloat(), dimPaint)
+            canvas.drawRect(cropRect.right, 0f, viewWidth.toFloat(), viewHeight.toFloat(), dimPaint)
+            canvas.drawRect(cropRect.left, 0f, cropRect.right, cropRect.top, dimPaint)
+            canvas.drawRect(cropRect.left, cropRect.bottom, cropRect.right, viewHeight.toFloat(), dimPaint)
+        }
+        // 逻辑裁剪框保持与视频纹理边缘重合；只把描边画在边缘内侧，避免被 View 裁掉。
+        val strokeInset = cropPaint.strokeWidth / 2f
+        canvas.drawRect(
+            cropRect.left + strokeInset,
+            cropRect.top + strokeInset,
+            cropRect.right - strokeInset,
+            cropRect.bottom - strokeInset,
+            cropPaint,
+        )
+        val r = 12f
+        fun handle(x: Float, y: Float) {
+            canvas.drawCircle(
+                x.coerceIn(r, viewWidth - r),
+                y.coerceIn(r, viewHeight - r),
+                r,
+                handlePaint,
+            )
+        }
+        handle(cropRect.left, cropRect.top)
+        handle(cropRect.right, cropRect.top)
+        handle(cropRect.left, cropRect.bottom)
+        handle(cropRect.right, cropRect.bottom)
+        canvas.restore()
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!initialized) return false
+        if (velocityTracker == null) {
+            velocityTracker = VelocityTracker.obtain()
+        }
+        velocityTracker?.addMovement(event)
+        settleAnimator?.cancel()
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                lastX = event.x
+                lastY = event.y
+                gestureStartScale = currentScale()
+                activeHandle = findHandle(event.x, event.y)
+                mode = if (activeHandle >= 0) Mode.CROP else Mode.TRANSFORM
+                if (mode == Mode.CROP) {
+                    cropGestureActive = true
+                    cropPreviewBase.set(screenMatrix)
+                    cropPreviewStartRect.set(cropRect)
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (mode == Mode.TRANSFORM && event.pointerCount >= 2) {
+                    gestureStartScale = currentScale()
+                    gestureStartMatrix.set(screenMatrix)
+                    lastDistance = distance(event)
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (mode == Mode.CROP) {
+                    // 拖动裁剪框时不移动纹理，避免纹理和裁剪框错位；
+                    // 抬手后统一按选中区域等比缩放到预览中心。
+                    moveCrop(event.x, event.y)
+                } else if (event.pointerCount >= 2) {
+                    val focusX = focusX(event)
+                    val focusY = focusY(event)
+                    val distance = distance(event)
+                    if (lastDistance > 0f) {
+                        val factor = distance / lastDistance
+                        screenMatrix.postScale(factor, factor, focusX, focusY)
+                    }
+                    lastDistance = distance
+                } else {
+                    screenMatrix.postTranslate(event.x - lastX, event.y - lastY)
+                    lastX = event.x
+                    lastY = event.y
+                }
+                emitMatrix()
+                invalidate()
+                return true
+            }
+
+            MotionEvent.ACTION_POINTER_UP -> {
+                // 鎶捣涓€鎸囧悗锛岄噸鏂板缓绔嬪崟鎸囨嫋鍔ㄥ熀鍑嗐€?
+                if (event.pointerCount >= 2) {
+                    lastDistance = 0f
+                    val remaining = if (event.actionIndex == 0) 1 else 0
+                    lastX = event.getX(remaining)
+                    lastY = event.getY(remaining)
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_UP -> {
+                val vx = velocityTracker?.let {
+                    it.computeCurrentVelocity(1000)
+                    it.xVelocity
+                } ?: 0f
+                val vy = velocityTracker?.let {
+                    it.computeCurrentVelocity(1000)
+                    it.yVelocity
+                } ?: 0f
+                val wasCrop = mode == Mode.CROP
+                mode = Mode.NONE
+                activeHandle = -1
+                if (wasCrop) {
+                    cropGestureActive = false
+                    commitCropPreview()
+                } else {
+                    settle(vx, vy)
+                }
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                if (mode == Mode.CROP) {
+                    cropGestureActive = false
+                    screenMatrix.set(cropPreviewBase)
+                    cropRect.set(cropPreviewStartRect)
+                    emitMatrix()
+                    invalidate()
+                }
+                mode = Mode.NONE
+                activeHandle = -1
+                if (mode != Mode.CROP) settle(0f, 0f)
+                return true
+            }
+        }
+        return true
+    }
+
+    /**
+     * 鎵嬪娍缁撴潫鍚庢妸瑙嗛鍐呭鎷夊洖瑁佸壀妗嗗唴銆?
+     *
+     * 绾︽潫锛氳棰戝唴瀹圭殑鍖呭洿鐩掑繀椤昏鐩?cropRect銆?
+     * 濡傛灉缂╂斁鍚庡唴瀹瑰昂瀵镐笉瓒筹紝鍏堝洿缁曡鍓涓績鏀惧ぇ鍒板垰濂借鐩栵紱
+     * 鍐嶆寜鏈€杩戣竟淇浣嶇Щ锛屾渶鍚庣敤鍑忛€熷姩鐢诲洖寮广€?
+     */
+    private fun updateCropPreview() {
+        if (cropRect.width() <= 1f || cropRect.height() <= 1f) return
+        val base = FloatArray(9)
+        cropPreviewBase.getValues(base)
+        screenMatrix.setValues(
+            CropTransformSdk.buildCropScreenMatrix(
+                base = base,
+                contentLeft = 0f,
+                contentTop = 0f,
+                contentWidth = viewWidth.toFloat(),
+                contentHeight = viewHeight.toFloat(),
+                cropLeft = cropRect.left,
+                cropTop = cropRect.top,
+                cropRight = cropRect.right,
+                cropBottom = cropRect.bottom,
+            )
+        )
+        emitMatrix()
+        invalidate()
+    }
+
+    private fun commitCropPreview() {
+        // 与 CSDN CropView.animateCropToCenter 对齐：
+        // 拖动期间纹理不变；抬手后纹理等比缩放，并把裁剪框内容移动到预览中心。
+        if (cropRect.width() <= 1f || cropRect.height() <= 1f) return
+        val k = min(
+            contentWidth / cropRect.width(),
+            contentHeight / cropRect.height(),
+        )
+        val targetScaleMatrix = Matrix(screenMatrix)
+        targetScaleMatrix.postScale(k, k, cropRect.centerX(), cropRect.centerY())
+        targetScaleMatrix.postTranslate(
+            viewWidth / 2f - cropRect.centerX(),
+            viewHeight / 2f - cropRect.centerY(),
+        )
+        val targetCropWidth = cropRect.width() * k
+        val targetCropHeight = cropRect.height() * k
+        val targetCrop = RectF(
+            viewWidth / 2f - targetCropWidth / 2f,
+            viewHeight / 2f - targetCropHeight / 2f,
+            viewWidth / 2f + targetCropWidth / 2f,
+            viewHeight / 2f + targetCropHeight / 2f,
+        )
+        val startValues = FloatArray(9)
+        screenMatrix.getValues(startValues)
+        val targetValues = FloatArray(9)
+        targetScaleMatrix.getValues(targetValues)
+        val startCrop = RectF(cropRect)
+        settleAnimator?.cancel()
+        settleAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 200L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { animator ->
+                val t = animator.animatedValue as Float
+                screenMatrix.setValues(
+                    FloatArray(9) { i -> startValues[i] + (targetValues[i] - startValues[i]) * t }
+                )
+                cropRect.set(
+                    startCrop.left + (targetCrop.left - startCrop.left) * t,
+                    startCrop.top + (targetCrop.top - startCrop.top) * t,
+                    startCrop.right + (targetCrop.right - startCrop.right) * t,
+                    startCrop.bottom + (targetCrop.bottom - startCrop.bottom) * t,
+                )
+                emitMatrix()
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    screenMatrix.setValues(targetValues)
+                    cropRect.set(targetCrop)
+                    emitMatrix()
+                    invalidate()
+                }
+            })
+            start()
+        }
+    }
+
+    private fun centerCropAndVideo() {
+        val dx = viewWidth / 2f - cropRect.centerX()
+        val dy = viewHeight / 2f - cropRect.centerY()
+        if (abs(dx) < 0.5f && abs(dy) < 0.5f) return
+        cropRect.offset(dx, dy)
+        screenMatrix.postTranslate(dx, dy)
+        emitMatrix()
+        invalidate()
+    }
+
+    private fun animateMatrixTo(target: Matrix, durationMs: Long) {
+        val start = FloatArray(9)
+        val end = FloatArray(9)
+        screenMatrix.getValues(start)
+        target.getValues(end)
+        settleAnimator?.cancel()
+        settleAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = durationMs
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { animator ->
+                val t = animator.animatedValue as Float
+                screenMatrix.setValues(
+                    FloatArray(9) { index -> start[index] + (end[index] - start[index]) * t }
+                )
+                emitMatrix()
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    private fun settle(velocityX: Float, velocityY: Float) {
+        if (!initialized || cropRect.width() <= 0f || cropRect.height() <= 0f) return
+        val currentBounds = contentBounds(screenMatrix)
+        val width = currentBounds[2] - currentBounds[0]
+        val height = currentBounds[3] - currentBounds[1]
+        if (width <= 0f || height <= 0f) return
+
+        val scaleNow = currentScale()
+        if (scaleNow < gestureStartScale - 0.001f) {
+            animateMatrixTo(gestureStartMatrix, 220L)
+            return
+        }
+        val targetMatrix = Matrix(screenMatrix)
+        if (abs(velocityX) > 60f || abs(velocityY) > 60f) {
+            targetMatrix.postTranslate(
+                velocityX * 0.16f,
+                velocityY * 0.16f,
+            )
+        }
+        val targetBounds = contentBounds(targetMatrix)
+        var dx = 0f
+        var dy = 0f
+
+        // 鍐呭姣旇鍓澶э細淇濊瘉瑕嗙洊瑁佸壀妗嗭紙涓嶈兘闇查粦杈癸級銆?
+        // 鍐呭姣旇鍓灏忥細淇濊瘉瀹屾暣钀藉湪瑁佸壀妗嗗唴銆?
+        if (width >= cropRect.width()) {
+            if (targetBounds[0] > cropRect.left) {
+                dx = cropRect.left - targetBounds[0]
+            } else if (targetBounds[2] < cropRect.right) {
+                dx = cropRect.right - targetBounds[2]
+            }
+        } else {
+            if (targetBounds[0] < cropRect.left) {
+                dx = cropRect.left - targetBounds[0]
+            } else if (targetBounds[2] > cropRect.right) {
+                dx = cropRect.right - targetBounds[2]
+            }
+        }
+
+        if (height >= cropRect.height()) {
+            if (targetBounds[1] > cropRect.top) {
+                dy = cropRect.top - targetBounds[1]
+            } else if (targetBounds[3] < cropRect.bottom) {
+                dy = cropRect.bottom - targetBounds[3]
+            }
+        } else {
+            if (targetBounds[1] < cropRect.top) {
+                dy = cropRect.top - targetBounds[1]
+            } else if (targetBounds[3] > cropRect.bottom) {
+                dy = cropRect.bottom - targetBounds[3]
+            }
+        }
+
+        if (abs(dx) < 0.5f && abs(dy) < 0.5f) {
+            return
+        }
+        targetMatrix.postTranslate(dx, dy)
+
+        screenMatrix.getValues(startValues)
+        targetMatrix.getValues(targetValues)
+        val distance = hypot(
+            (velocityX / 1000f) + (targetValues[2] - startValues[2]),
+            (velocityY / 1000f) + (targetValues[5] - startValues[5]),
+        )
+        val duration = (180 + distance.toInt().coerceAtMost(120)).toLong()
+        settleAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            this.duration = duration
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { animator ->
+                val fraction = animator.animatedValue as Float
+                for (index in 0 until 9) {
+                    matrixValues[index] =
+                        startValues[index] +
+                            (targetValues[index] - startValues[index]) * fraction
+                }
+                screenMatrix.setValues(matrixValues)
+                emitMatrix()
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    private fun contentBounds(matrix: Matrix): FloatArray {
+        cornerPoints[0] = -1f; cornerPoints[1] = -1f
+        cornerPoints[2] = 1f; cornerPoints[3] = -1f
+        cornerPoints[4] = -1f; cornerPoints[5] = 1f
+        cornerPoints[6] = 1f; cornerPoints[7] = 1f
+        matrix.mapPoints(cornerPoints)
+        return floatArrayOf(
+            min(min(cornerPoints[0], cornerPoints[2]), min(cornerPoints[4], cornerPoints[6])),
+            min(min(cornerPoints[1], cornerPoints[3]), min(cornerPoints[5], cornerPoints[7])),
+            max(max(cornerPoints[0], cornerPoints[2]), max(cornerPoints[4], cornerPoints[6])),
+            max(max(cornerPoints[1], cornerPoints[3]), max(cornerPoints[5], cornerPoints[7])),
+        )
+    }
+
+    private fun findHandle(x: Float, y: Float): Int {
+        val candidates = floatArrayOf(
+            cropRect.left, cropRect.top,
+            cropRect.right, cropRect.top,
+            cropRect.left, cropRect.bottom,
+            cropRect.right, cropRect.bottom,
+        )
+        var best = -1
+        var bestDistance = HANDLE_RADIUS
+        for (i in 0 until 4) {
+            val d = hypot(x - candidates[i * 2], y - candidates[i * 2 + 1])
+            if (d < bestDistance) {
+                bestDistance = d
+                best = i
+            }
+        }
+        return best
+    }
+
+    private fun moveCrop(x: Float, y: Float) {
+        val safeX = x.coerceIn(contentLeft, contentLeft + contentWidth)
+        val safeY = y.coerceIn(contentTop, contentTop + contentHeight)
+        when (activeHandle) {
+            0 -> {
+                cropRect.left = safeX.coerceAtMost(cropRect.right - MIN_CROP_SIZE)
+                cropRect.top = safeY.coerceAtMost(cropRect.bottom - MIN_CROP_SIZE)
+            }
+            1 -> {
+                cropRect.right = safeX.coerceAtLeast(cropRect.left + MIN_CROP_SIZE)
+                cropRect.top = safeY.coerceAtMost(cropRect.bottom - MIN_CROP_SIZE)
+            }
+            2 -> {
+                cropRect.left = safeX.coerceAtMost(cropRect.right - MIN_CROP_SIZE)
+                cropRect.bottom = safeY.coerceAtLeast(cropRect.top + MIN_CROP_SIZE)
+            }
+            3 -> {
+                cropRect.right = safeX.coerceAtLeast(cropRect.left + MIN_CROP_SIZE)
+                cropRect.bottom = safeY.coerceAtLeast(cropRect.top + MIN_CROP_SIZE)
+            }
+        }
+        invalidate()
+    }
+
+    private fun distance(event: MotionEvent): Float {
+        if (event.pointerCount < 2) return 0f
+        return hypot(event.getX(1) - event.getX(0), event.getY(1) - event.getY(0))
+    }
+
+    private fun focusX(event: MotionEvent): Float {
+        if (event.pointerCount < 2) return event.x
+        return (event.getX(0) + event.getX(1)) / 2f
+    }
+
+    private fun focusY(event: MotionEvent): Float {
+        if (event.pointerCount < 2) return event.y
+        return (event.getY(0) + event.getY(1)) / 2f
+    }
+}

@@ -8,9 +8,11 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import android.view.Gravity
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -27,6 +29,7 @@ import com.videopreview.sdk.preview.VideoPreviewView
 import com.videopreview.sdk.thumbnail.DefaultThumbnailEngine
 import com.videopreview.sdk.thumbnail.ThumbnailRequest
 import com.videopreview.ui.ThumbnailTrackView
+import com.videopreview.ui.TransformCropView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -48,6 +51,8 @@ class PreviewActivity : AppCompatActivity() {
         const val EXTRA_VIDEO_NAME = "extra_video_name"
     }
 
+    private lateinit var previewContainer: FrameLayout
+    private lateinit var videoViewport: FrameLayout
     private lateinit var surfaceView: VideoPreviewView
     private lateinit var infoText: TextView
     private lateinit var errorText: TextView
@@ -56,6 +61,11 @@ class PreviewActivity : AppCompatActivity() {
     private lateinit var exportButton: Button
     private lateinit var loopButton: Button
     private lateinit var thumbnailTrack: ThumbnailTrackView
+    private lateinit var transformView: TransformCropView
+    private lateinit var rotateButton: Button
+    private lateinit var mirrorButton: Button
+    private lateinit var cropButton: Button
+    private lateinit var resetTransformButton: Button
 
     private var editor: VideoEditor? = null
     private var displayName: String = ""
@@ -63,6 +73,9 @@ class PreviewActivity : AppCompatActivity() {
     private var currentMetadata: MediaMetadata? = null
     private var thumbnailJob: Job? = null
     private var displayedProgress = 0f
+    private var previewRotated = false
+    private val previewInsetPx: Int
+        get() = (10f * resources.displayMetrics.density).toInt()
     private var exportDialog: AlertDialog? = null
     private var exportProgressBar: ProgressBar? = null
     private var exportProgressText: TextView? = null
@@ -113,6 +126,8 @@ class PreviewActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
+        previewContainer = findViewById(R.id.previewContainer)
+        videoViewport = findViewById(R.id.videoViewport)
         surfaceView = findViewById(R.id.surfaceView)
         infoText = findViewById(R.id.infoText)
         errorText = findViewById(R.id.errorText)
@@ -121,6 +136,27 @@ class PreviewActivity : AppCompatActivity() {
         exportButton = findViewById(R.id.exportButton)
         loopButton = findViewById(R.id.loopButton)
         thumbnailTrack = findViewById(R.id.thumbnailTrack)
+        transformView = findViewById(R.id.transformView)
+        rotateButton = findViewById(R.id.rotateButton)
+        mirrorButton = findViewById(R.id.mirrorButton)
+        cropButton = findViewById(R.id.cropButton)
+        resetTransformButton = findViewById(R.id.resetTransformButton)
+
+        transformView.onMatrixChanged = { matrix -> editor?.setTransform(matrix) }
+        transformView.onPreviewMatrixChanged = { matrix ->
+            editor?.setPreviewTransform(matrix)
+        }
+        // 旋转完全由 TransformCropView 内部矩阵动画处理，不再改变 viewport。
+        previewContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            applyPreviewLayout()
+        }
+        surfaceView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            applyTransformSize()
+        }
+        rotateButton.isEnabled = false
+        mirrorButton.isEnabled = false
+        cropButton.setOnClickListener { transformView.applyCrop() }
+        resetTransformButton.setOnClickListener { transformView.reset() }
 
         thumbnailTrack.setOnSeekListener { progress, isFinal ->
             dispatchSeek(progress, isFinal)
@@ -159,11 +195,38 @@ class PreviewActivity : AppCompatActivity() {
 
     private fun dispatchSeek(progress: Float, isFinal: Boolean) {
         val duration = currentMetadata?.durationUs ?: return
-        val targetUs = (duration * progress.coerceIn(0f, 1f)).toLong()
+        val state = editor?.state?.value
+        val trim = state?.trim ?: TimeRange.Full
+        val targetUs = (duration * progress.coerceIn(0f, 1f))
+            .toLong()
+            .coerceIn(trim.startUs, trim.endUs)
         editor?.seekTo(targetUs, isFinal)
         if (isFinal) {
             thumbnailTrack.setProgress(progress)
         }
+    }
+
+    private fun applyPreviewLayout() {
+        val containerWidth = previewContainer.width
+        val containerHeight = previewContainer.height
+        if (containerWidth <= 0 || containerHeight <= 0) return
+        // 整个预览区都是 SurfaceView 的显示区域。
+        videoViewport.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT,
+        )
+        videoViewport.post { applyTransformSize() }
+    }
+
+    private fun applyTransformSize() {
+        val metadata = currentMetadata ?: return
+        if (transformView.width <= 0 || transformView.height <= 0) return
+        transformView.setVideoSize(
+            width = metadata.displayWidth,
+            height = metadata.displayHeight,
+            surfaceWidth = transformView.width,
+            surfaceHeight = transformView.height,
+        )
     }
 
     private fun renderState(state: EditorState) {
@@ -176,12 +239,19 @@ class PreviewActivity : AppCompatActivity() {
             thumbnailTrack.setProgress(0f)
             renderInfoText(metadata)
             errorText.visibility = View.GONE
+            surfaceView.post {
+                applyPreviewLayout()
+            }
             thumbnailTrack.post { loadThumbnails(metadata) }
         }
 
         val duration = metadata?.durationUs ?: 0L
         val target = if (duration > 0L) {
-            state.playback.positionUs.toFloat() / duration.toFloat()
+            (state.playback.positionUs.toFloat() / duration.toFloat())
+                .coerceIn(
+                    state.trim.startUs.toFloat() / duration,
+                    state.trim.endUs.toFloat() / duration,
+                )
         } else {
             0f
         }

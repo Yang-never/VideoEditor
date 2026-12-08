@@ -74,6 +74,15 @@ class PreviewPipeline(
 
     @Volatile
     private var isLooping = true
+    private var transformMatrix: FloatArray? = null
+    private val applyTransform = Runnable {
+        textureRenderer?.setTransform(transformMatrix)
+        // 暂停时没有新解码帧，必须主动重绘，否则旋转/镜像/裁剪不会立即生效。
+        val surface = windowEglSurface
+        if (surface != null && surface != android.opengl.EGL14.EGL_NO_SURFACE) {
+            runCatching { textureRenderer?.redrawLastFrame(surface) }
+        }
+    }
 
     private var firstFrameNotified = false
 
@@ -104,6 +113,13 @@ class PreviewPipeline(
 
     fun setMuted(muted: Boolean) {
         audioPlayer?.setMuted(muted)
+    }
+
+    fun setTransform(matrix: FloatArray?) {
+        // 手势高频回调只保留最新一帧，避免 RenderHandler 队列堆积。
+        transformMatrix = matrix?.copyOf()
+        renderHandler.removeCallbacks(applyTransform)
+        renderHandler.post(applyTransform)
     }
 
     fun seekTo(positionUs: Long) {
@@ -193,7 +209,8 @@ class PreviewPipeline(
             core.makeCurrentOffscreen()
             eglCore = core
 
-            val renderer = TextureRenderer(core)
+            val renderer = TextureRenderer(core, fillViewport = true)
+            renderer.setTransform(transformMatrix)
             renderer.surfaceTexture?.setOnFrameAvailableListener(this, renderHandler)
             textureRenderer = renderer
 

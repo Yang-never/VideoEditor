@@ -33,7 +33,10 @@ import kotlin.math.roundToInt
  * 线程约束：
  * 所有方法都必须由持有 EGLContext 的渲染线程调用。
  */
-class TextureRenderer(private val eglCore: EglCore) {
+class TextureRenderer(
+    private val eglCore: EglCore,
+    private val fillViewport: Boolean = false,
+) {
 
     companion object {
         private const val TAG = "TextureRenderer"
@@ -43,15 +46,23 @@ class TextureRenderer(private val eglCore: EglCore) {
         private const val VERTEX_STRIDE_BYTES = VERTEX_COMPONENTS * 4
         private const val VERTEX_COUNT = 4
 
+        private val IDENTITY_MATRIX = floatArrayOf(
+            1f, 0f, 0f, 0f,
+            0f, 1f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            0f, 0f, 0f, 1f,
+        )
+
         private const val VERTEX_SHADER = """#version 300 es
             uniform mat4 uTextureMatrix;
+            uniform mat4 uTransform;
             uniform int uRotation;
             layout(location = 0) in vec4 aPosition;
             layout(location = 1) in vec4 aTextureCoordinate;
             out vec2 vTextureCoordinate;
 
             void main() {
-                gl_Position = aPosition;
+                gl_Position = uTransform * aPosition;
 
                 vec2 uv = (uTextureMatrix * aTextureCoordinate).xy;
                 if (uRotation == 1) {
@@ -92,6 +103,7 @@ class TextureRenderer(private val eglCore: EglCore) {
     private var textureId = 0
 
     private var textureMatrixLocation = -1
+    private var transformLocation = -1
     private var rotationLocation = -1
     private var textureLocation = -1
 
@@ -103,6 +115,7 @@ class TextureRenderer(private val eglCore: EglCore) {
         private set
 
     private val textureMatrix = FloatArray(16)
+    private var transformMatrix: FloatArray? = null
 
     private var videoWidth = 0
     private var videoHeight = 0
@@ -142,6 +155,17 @@ class TextureRenderer(private val eglCore: EglCore) {
             surfaceTexture?.setDefaultBufferSize(width, height)
         }
         Log.i(TAG, "视频尺寸：${width}x$height")
+    }
+
+    /**
+     * 设置 content-relative NDC 变换矩阵。
+     * null 表示恢复 SDK 默认的完整居中显示。
+     */
+    fun setTransform(matrix: FloatArray?) {
+        if (matrix != null && matrix.size != 16) {
+            throw IllegalArgumentException("transform matrix must be 16 floats")
+        }
+        transformMatrix = matrix?.copyOf()
     }
 
     /** 容器里的旋转角，只取 0/90/180/270。 */
@@ -214,33 +238,38 @@ class TextureRenderer(private val eglCore: EglCore) {
         GLES30.glClearColor(0.0f, 0.0f, 0.0f, 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
 
-        // 按“旋转后的视频宽高”算一个居中的、保持比例的矩形
-        val contentWidth = if (rotationSteps % 2 == 0) videoWidth else videoHeight
-        val contentHeight = if (rotationSteps % 2 == 0) videoHeight else videoWidth
-        if (contentWidth > 0 && contentHeight > 0) {
-            val scale = min(
-                surfaceWidth.toFloat() / contentWidth,
-                surfaceHeight.toFloat() / contentHeight
-            )
-            val drawWidth = (contentWidth * scale).roundToInt().coerceAtLeast(1)
-            val drawHeight = (contentHeight * scale).roundToInt().coerceAtLeast(1)
-            val left = (surfaceWidth - drawWidth) / 2
-            val bottom = (surfaceHeight - drawHeight) / 2
-
-            GLES30.glViewport(left, bottom, drawWidth, drawHeight)
-
-            if (drawWidth != lastDrawWidth || drawHeight != lastDrawHeight) {
-                lastDrawWidth = drawWidth
-                lastDrawHeight = drawHeight
-                Log.i(
-                    TAG,
-                    "显示区域：${drawWidth}x$drawHeight，位置=($left,$bottom)，" +
-                        "视频=${contentWidth}x$contentHeight"
+        if (fillViewport) {
+            // 预览由接入工程控制 SurfaceView 宽高比，使用完整 viewport。
+            GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
+        } else {
+            // 始终保留视频原始宽高比的内容矩形。
+            val contentWidth = if (rotationSteps % 2 == 0) videoWidth else videoHeight
+            val contentHeight = if (rotationSteps % 2 == 0) videoHeight else videoWidth
+            if (contentWidth > 0 && contentHeight > 0) {
+                val scale = min(
+                    surfaceWidth.toFloat() / contentWidth,
+                    surfaceHeight.toFloat() / contentHeight
                 )
+                val drawWidth = (contentWidth * scale).roundToInt().coerceAtLeast(1)
+                val drawHeight = (contentHeight * scale).roundToInt().coerceAtLeast(1)
+                val left = (surfaceWidth - drawWidth) / 2
+                val bottom = (surfaceHeight - drawHeight) / 2
+
+                GLES30.glViewport(left, bottom, drawWidth, drawHeight)
+
+                if (drawWidth != lastDrawWidth || drawHeight != lastDrawHeight) {
+                    lastDrawWidth = drawWidth
+                    lastDrawHeight = drawHeight
+                    Log.i(
+                        TAG,
+                        "显示区域：${drawWidth}x$drawHeight，位置=($left,$bottom)，" +
+                            "视频=${contentWidth}x$contentHeight"
+                    )
+                }
             }
         }
 
-        drawQuad()
+        drawQuad(transformMatrix)
 
         eglCore.setPresentationTime(presentationTimeNs ?: surfaceTexture.timestamp)
         eglCore.swapBuffers()
@@ -316,6 +345,7 @@ class TextureRenderer(private val eglCore: EglCore) {
         GLES30.glDeleteShader(fragmentShader)
 
         textureMatrixLocation = GLES30.glGetUniformLocation(program, "uTextureMatrix")
+        transformLocation = GLES30.glGetUniformLocation(program, "uTransform")
         rotationLocation = GLES30.glGetUniformLocation(program, "uRotation")
         textureLocation = GLES30.glGetUniformLocation(program, "sTexture")
         return program
@@ -367,7 +397,7 @@ class TextureRenderer(private val eglCore: EglCore) {
         return textureId
     }
 
-    private fun drawQuad() {
+    private fun drawQuad(transform: FloatArray?) {
         GLES30.glUseProgram(program)
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
@@ -375,6 +405,13 @@ class TextureRenderer(private val eglCore: EglCore) {
         GLES30.glUniform1i(textureLocation, 0)
 
         GLES30.glUniformMatrix4fv(textureMatrixLocation, 1, false, textureMatrix, 0)
+        GLES30.glUniformMatrix4fv(
+            transformLocation,
+            1,
+            false,
+            transform ?: IDENTITY_MATRIX,
+            0,
+        )
         val uvRotation = if (textureMatrixHasRotation) 0 else rotationSteps
         GLES30.glUniform1i(rotationLocation, uvRotation)
 

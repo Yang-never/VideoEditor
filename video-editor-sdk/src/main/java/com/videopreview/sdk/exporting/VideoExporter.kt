@@ -53,6 +53,7 @@ class VideoExporter(private val context: Context) {
         muteAudio: Boolean = false,
         trimStartUs: Long = 0L,
         trimEndUs: Long = Long.MAX_VALUE,
+        transform: FloatArray? = null,
         onProgress: ((Int) -> Unit)? = null,
     ): Result {
         val outputName = "VideoPreview_${
@@ -115,6 +116,7 @@ class VideoExporter(private val context: Context) {
             renderer = TextureRenderer(eglCore).also {
                 it.setVideoSize(sourceWidth, sourceHeight)
                 it.setRotation(rotation)
+                it.setTransform(transform)
             }
 
             decoder = MediaCodec.createDecoderByType(

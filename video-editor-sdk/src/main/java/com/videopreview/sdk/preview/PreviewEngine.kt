@@ -29,6 +29,13 @@ interface PreviewEngine {
     fun setMuted(muted: Boolean)
     fun setLooping(enabled: Boolean)
 
+    /**
+     * content-relative 4x4 变换矩阵（列主序，视频内容 NDC 空间）。
+     * 变换由接入工程计算，SDK 只负责上传 uniform 和按视频宽高比 letterbox。
+     * null 表示恢复 SDK 默认的完整居中显示。
+     */
+    fun setTransform(matrix: FloatArray?) = Unit
+
     /** 预览和导出共用同一组渲染效果；默认实现忽略。 */
     fun setRenderEffects(effects: List<RenderEffect>) = Unit
 

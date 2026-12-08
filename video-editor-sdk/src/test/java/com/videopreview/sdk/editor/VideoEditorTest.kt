@@ -2,6 +2,7 @@ package com.videopreview.sdk.editor
 
 import com.videopreview.sdk.core.EditorState
 import com.videopreview.sdk.core.MediaMetadata
+import com.videopreview.sdk.core.TimeRange
 import com.videopreview.sdk.exporting.ExportEngine
 import com.videopreview.sdk.exporting.ExportEvent
 import com.videopreview.sdk.exporting.ExportRequest
@@ -75,6 +76,57 @@ class VideoEditorTest {
         assertTrue(editor.state.value.playback.isPlaying)
         assertEquals(true, preview.playing)
 
+        editor.release()
+    }
+
+    @Test
+    fun previewTransformIsForwardedToPreviewEngine() = runTest(dispatcher) {
+        val preview = FakePreviewEngine()
+        val editor = VideoEditor(previewEngine = preview)
+
+        val matrix = FloatArray(16) { it.toFloat() }
+        editor.setTransform(matrix)
+        advanceUntilIdle()
+
+        assertTrue(preview.lastTransform?.contentEquals(matrix) == true)
+        editor.release()
+    }
+
+    @Test
+    fun seekIsClampedToTrimRange() = runTest(dispatcher) {
+        val preview = FakePreviewEngine()
+        val editor = VideoEditor(
+            previewEngine = preview,
+            initialState = EditorState(
+                metadata = MediaMetadata(durationUs = 1_000_000L),
+            ),
+        )
+        editor.setTrim(TimeRange(200_000L, 600_000L))
+        editor.seekTo(900_000L, isFinal = true)
+        advanceUntilIdle()
+
+        assertEquals(600_000L, editor.state.value.playback.positionUs)
+        assertEquals(600_000L, preview.lastSeekUs)
+        editor.release()
+    }
+
+    @Test
+    fun playStartsFromTrimStartWhenOutsideRange() = runTest(dispatcher) {
+        val preview = FakePreviewEngine()
+        val editor = VideoEditor(
+            previewEngine = preview,
+            initialState = EditorState(
+                metadata = MediaMetadata(durationUs = 1_000_000L),
+            ),
+        )
+        editor.setTrim(TimeRange(200_000L, 600_000L))
+        editor.seekTo(900_000L, isFinal = true)
+        editor.togglePlay()
+        advanceUntilIdle()
+
+        assertEquals(200_000L, editor.state.value.playback.positionUs)
+        assertEquals(200_000L, preview.lastSeekUs)
+        assertTrue(preview.playing)
         editor.release()
     }
 
@@ -159,6 +211,8 @@ class VideoEditorTest {
         var muted: Boolean? = null
         var playing: Boolean = false
         var failOnMute: Boolean = false
+        var lastTransform: FloatArray? = null
+        var lastSeekUs: Long? = null
         val renderEffects = mutableListOf<RenderEffect>()
 
         override fun attach(source: com.videopreview.sdk.core.MediaSource) = Unit
@@ -170,7 +224,9 @@ class VideoEditorTest {
             playing = false
         }
 
-        override fun seekTo(positionUs: Long) = Unit
+        override fun seekTo(positionUs: Long) {
+            lastSeekUs = positionUs
+        }
         override fun scrubTo(positionUs: Long) = Unit
         override fun setMuted(muted: Boolean) {
             if (failOnMute) {
@@ -180,6 +236,10 @@ class VideoEditorTest {
         }
 
         override fun setLooping(enabled: Boolean) = Unit
+        override fun setTransform(matrix: FloatArray?) {
+            lastTransform = matrix
+        }
+
         override fun setRenderEffects(effects: List<RenderEffect>) {
             renderEffects.clear()
             renderEffects.addAll(effects)

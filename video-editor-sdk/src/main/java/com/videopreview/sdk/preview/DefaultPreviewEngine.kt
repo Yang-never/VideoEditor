@@ -109,6 +109,10 @@ class DefaultPreviewEngine(
         pipeline.setLooping(enabled)
     }
 
+    override fun setTransform(matrix: FloatArray?) {
+        pipeline.setTransform(matrix)
+    }
+
     override fun release() {
         positionJob?.cancel()
         positionJob = null

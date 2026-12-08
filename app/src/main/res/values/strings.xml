@@ -38,4 +38,8 @@
 
     <!-- 错误提示 -->
     <string name="error_prefix">错误：%1$s</string>
+    <string name="btn_rotate">旋转 90°</string>
+    <string name="btn_mirror">水平镜像</string>
+    <string name="btn_crop">应用裁剪</string>
+    <string name="btn_transform_reset">复位</string>
 </resources>

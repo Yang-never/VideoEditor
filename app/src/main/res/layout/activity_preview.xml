@@ -29,14 +29,28 @@
 
     <!-- 80%：视频预览，内部仍按原始比例居中，不裁剪不拉伸 -->
     <FrameLayout
+        android:id="@+id/previewContainer"
         android:layout_width="match_parent"
+        android:background="#141414"
         android:layout_height="0dp"
         android:layout_weight="80">
 
-        <com.videopreview.sdk.preview.VideoPreviewView
-            android:id="@+id/surfaceView"
+        <FrameLayout
+            android:id="@+id/videoViewport"
             android:layout_width="match_parent"
-            android:layout_height="match_parent" />
+            android:layout_height="match_parent"
+            android:layout_gravity="center">
+
+            <com.videopreview.sdk.preview.VideoPreviewView
+                android:id="@+id/surfaceView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <com.videopreview.ui.TransformCropView
+                android:id="@+id/transformView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+        </FrameLayout>
 
         <TextView
             android:id="@+id/errorText"
@@ -49,6 +63,65 @@
             android:textSize="13sp"
             android:visibility="gone" />
     </FrameLayout>
+
+    <LinearLayout
+        android:id="@+id/transformBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/info_bar_background"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="4dp">
+
+        <!-- 90° 旋转入口暂时回退，先验证裁剪/回弹/镜像稳定性。 -->
+        <Button
+            android:id="@+id/rotateButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:enabled="false"
+            android:text="@string/btn_rotate"
+            android:textAllCaps="false"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/mirrorButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:enabled="false"
+            android:minWidth="0dp"
+            android:text="@string/btn_mirror"
+            android:textAllCaps="false"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/cropButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:text="@string/btn_crop"
+            android:textAllCaps="false"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/resetTransformButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:text="@string/btn_transform_reset"
+            android:textAllCaps="false"
+            android:textSize="12sp" />
+    </LinearLayout>
 
     <!-- 5%：留白，隔开预览和缩略图轨道 -->
     <Space

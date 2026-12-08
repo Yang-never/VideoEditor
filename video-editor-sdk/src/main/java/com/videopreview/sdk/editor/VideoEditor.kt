@@ -74,6 +74,7 @@ class VideoEditor(
     private var source: MediaSource? = null
     private var exportJob: Job? = null
     private var previewEventsJob: Job? = null
+    private var previewTransform: FloatArray? = null
 
     init {
         bindPreview(previewEngine)
@@ -127,6 +128,22 @@ class VideoEditor(
         previewEngine?.play()
     }
 
+    /**
+     * 透传预览变换矩阵。
+     *
+     * 该矩阵是接入工程计算出的 content-relative 4x4 NDC 矩阵，
+     * 包含缩放、位移、旋转、镜像、裁剪等全部效果；
+     * SDK 只负责上传 uniform，并在预览/导出时按视频宽高比 letterbox。
+     * 传 null 恢复 SDK 默认完整居中显示。
+     */
+    fun setTransform(matrix: FloatArray?) {
+        dispatch(EditorCommand.PreviewTransformChanged(matrix))
+    }
+
+    fun setPreviewTransform(matrix: FloatArray?) {
+        dispatch(EditorCommand.PreviewOnlyTransformChanged(matrix))
+    }
+
     // ---------------------------------------------------------------------
     // Unified synchronous dispatch
     // ---------------------------------------------------------------------
@@ -166,7 +183,27 @@ class VideoEditor(
                 }
 
                 is EditorCommand.TrimChanged -> {
-                    update { it.copy(trim = command.range.clampTo(it.durationUs)) }
+                    val clamped = command.range.clampTo(state.value.durationUs)
+                    val position = state.value.playback.positionUs
+                        .coerceIn(clamped.startUs, clamped.endUs)
+                    update {
+                        it.copy(
+                            trim = clamped,
+                            playback = it.playback.copy(positionUs = position),
+                        )
+                    }
+                    if (!state.value.playback.isPlaying) {
+                        previewEngine?.seekTo(position)
+                    }
+                }
+
+                is EditorCommand.PreviewTransformChanged -> {
+                    previewTransform = command.matrix?.copyOf()
+                    previewEngine?.setTransform(previewTransform)
+                }
+
+                is EditorCommand.PreviewOnlyTransformChanged -> {
+                    previewEngine?.setTransform(command.matrix?.copyOf())
                 }
 
                 EditorCommand.ExportClicked -> handleExportClicked()
@@ -229,6 +266,9 @@ class VideoEditor(
                 trim = TimeRange.Full.clampTo(duration),
                 export = ExportState.Idle,
                 error = null,
+                // 新素材默认使用原始完整画面；接入工程在布局完成后重新设置矩阵。
+                // previewTransform = null
+
             )
         }
     }
@@ -247,19 +287,22 @@ class VideoEditor(
             return
         }
 
-        val restart = current.playback.isEnded
+        val trim = current.trim
+        val restart = current.playback.isEnded ||
+            current.playback.positionUs !in trim.startUs until trim.endUs
+        val startPosition = if (restart) trim.startUs else current.playback.positionUs
         update {
             it.copy(
                 playback = it.playback.copy(
                     isPlaying = true,
                     isEnded = false,
-                    positionUs = if (restart) 0L else it.playback.positionUs,
+                    positionUs = startPosition,
                 )
             )
         }
 
         if (restart) {
-            previewEngine?.seekTo(0L)
+            previewEngine?.seekTo(startPosition)
         }
         previewEngine?.play()
     }
@@ -282,7 +325,7 @@ class VideoEditor(
 
     private fun handleSeekTo(command: EditorCommand.SeekTo) {
         val current = state.value
-        val position = command.positionUs.coerceIn(0L, current.durationUs)
+        val position = command.positionUs.coerceIn(current.trim.startUs, current.trim.endUs)
 
         if (current.playback.isPlaying) {
             update {
@@ -309,7 +352,8 @@ class VideoEditor(
     }
 
     private fun handleScrubTo(command: EditorCommand.ScrubTo) {
-        val position = command.positionUs.coerceIn(0L, state.value.durationUs)
+        val current = state.value
+        val position = command.positionUs.coerceIn(current.trim.startUs, current.trim.endUs)
         update {
             it.copy(playback = it.playback.copy(positionUs = position))
         }
@@ -357,7 +401,10 @@ class VideoEditor(
                     ExportRequest(
                         source = mediaSource,
                         range = range,
-                        config = ExportConfig(muteAudio = muted),
+                        config = ExportConfig(
+                            muteAudio = muted,
+                            transform = previewTransform,
+                        ),
                     )
                 ).collect { event ->
                     when (event) {
@@ -470,11 +517,41 @@ class VideoEditor(
             }
 
             is PreviewEvent.Position -> {
-                dispatch(EditorCommand.PositionChanged(event.positionUs))
+                val current = state.value
+                val trim = current.trim
+                if (current.playback.isPlaying && event.positionUs >= trim.endUs) {
+                    if (current.playback.isLooping && trim.isValid) {
+                        previewEngine?.seekTo(trim.startUs)
+                        dispatch(EditorCommand.PositionChanged(trim.startUs))
+                    } else {
+                        previewEngine?.pause()
+                        update {
+                            it.copy(
+                                playback = it.playback.copy(
+                                    isPlaying = false,
+                                    isEnded = true,
+                                    positionUs = trim.endUs,
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    dispatch(EditorCommand.PositionChanged(event.positionUs))
+                }
             }
 
             is PreviewEvent.Ended -> {
-                dispatch(EditorCommand.PlaybackEnded(true))
+                val trim = state.value.trim
+                previewEngine?.pause()
+                update {
+                    it.copy(
+                        playback = it.playback.copy(
+                            isPlaying = false,
+                            isEnded = true,
+                            positionUs = trim.endUs,
+                        )
+                    )
+                }
             }
 
             is PreviewEvent.Error -> {

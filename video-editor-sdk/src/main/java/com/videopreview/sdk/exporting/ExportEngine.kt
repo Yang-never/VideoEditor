@@ -17,24 +17,14 @@ enum class EncoderPreference {
     SOFTWARE,
 }
 
-/** 归一化裁剪矩形，0..1；null 表示完整画面。 */
-data class CropRect(
-    val left: Float,
-    val top: Float,
-    val right: Float,
-    val bottom: Float,
-) {
-    val width: Float get() = (right - left).coerceAtLeast(0f)
-    val height: Float get() = (bottom - top).coerceAtLeast(0f)
-}
-
 data class ExportConfig(
     val videoCodec: VideoCodec = VideoCodec.H264,
     val encoderPreference: EncoderPreference = EncoderPreference.AUTO,
     val frameRate: Int? = null,
     val bitrate: Int? = null,
-    val crop: CropRect? = null,
     val muteAudio: Boolean = false,
+    /** content-relative NDC 变换矩阵；null 表示使用原始完整画面。 */
+    val transform: FloatArray? = null,
 )
 
 data class ExportRequest(
