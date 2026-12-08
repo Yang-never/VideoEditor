@@ -458,16 +458,10 @@ class TransformCropView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        android.util.Log.e("GREENDBG", "draw")
         if (!initialized) return
         drawCropMask(canvas)
-
+        // Debug: skip crop rotation; keep overlay in screen space.
         canvas.save()
-        canvas.rotate(
-            cropDrawRotation,
-            contentLeft + contentWidth / 2f,
-            contentTop + contentHeight / 2f,
-        )
 
         if (cropGestureActive) {
             val dim = 0x66000000
