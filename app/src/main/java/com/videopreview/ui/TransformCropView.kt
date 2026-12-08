@@ -406,6 +406,14 @@ class TransformCropView @JvmOverloads constructor(
         orientationQuarterTurns = 0
     }
 
+    private fun drawCropMask(canvas: Canvas) {
+        val paint = Paint().apply { color = 0x66000000 }
+        canvas.drawRect(0f, 0f, cropRect.left, viewHeight.toFloat(), paint)
+        canvas.drawRect(cropRect.right, 0f, viewWidth.toFloat(), viewHeight.toFloat(), paint)
+        canvas.drawRect(cropRect.left, 0f, cropRect.right, cropRect.top, paint)
+        canvas.drawRect(cropRect.left, cropRect.bottom, cropRect.right, viewHeight.toFloat(), paint)
+    }
+
     private fun emitMatrix() {
         if (!initialized) return
         screenMatrix.getValues(matrixValues)
@@ -451,6 +459,7 @@ class TransformCropView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (!initialized) return
+        drawCropMask(canvas)
 
         canvas.save()
         canvas.rotate(
