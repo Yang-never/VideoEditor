@@ -223,12 +223,14 @@ class PreviewActivity : AppCompatActivity() {
 
     private fun applyTransformSize() {
         val metadata = currentMetadata ?: return
-        if (transformView.width <= 0 || transformView.height <= 0) return
+        val width = transformView.width.takeIf { it > 0 } ?: previewContainer.width
+        val height = transformView.height.takeIf { it > 0 } ?: previewContainer.height
+        if (width <= 0 || height <= 0) return
         transformView.setVideoSize(
             width = metadata.displayWidth,
             height = metadata.displayHeight,
-            surfaceWidth = transformView.width,
-            surfaceHeight = transformView.height,
+            surfaceWidth = width,
+            surfaceHeight = height,
         )
     }
 
@@ -244,6 +246,7 @@ class PreviewActivity : AppCompatActivity() {
             errorText.visibility = View.GONE
             surfaceView.post {
                 applyPreviewLayout()
+            applyTransformSize()
             }
             thumbnailTrack.post { loadThumbnails(metadata) }
         }
