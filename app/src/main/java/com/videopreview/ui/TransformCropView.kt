@@ -93,6 +93,9 @@ class TransformCropView @JvmOverloads constructor(
     private val cropPreviewBase = Matrix()
     private val cropPreviewStartRect = RectF()
     private val gestureStartMatrix = Matrix()
+    private val baseMatrix = Matrix()
+    private var baseScale = 1f
+    private val cropBoundsAtDragStart = RectF()
     private val cornerPoints = FloatArray(8)
     private val startValues = FloatArray(9)
     private val targetValues = FloatArray(9)
@@ -403,6 +406,8 @@ class TransformCropView @JvmOverloads constructor(
         )
         cropDrawRotation = 0f
         gestureStartScale = 1f
+        baseMatrix.set(screenMatrix)
+        baseScale = currentScale()
         orientationQuarterTurns = 0
     }
 
@@ -515,6 +520,8 @@ class TransformCropView @JvmOverloads constructor(
                     cropGestureActive = true
                     cropPreviewBase.set(screenMatrix)
                     cropPreviewStartRect.set(cropRect)
+                    val b = contentBounds(screenMatrix)
+                    cropBoundsAtDragStart.set(b[0], b[1], b[2], b[3])
                 }
                 return true
             }
@@ -725,8 +732,8 @@ class TransformCropView @JvmOverloads constructor(
         if (width <= 0f || height <= 0f) return
 
         val scaleNow = currentScale()
-        if (scaleNow < gestureStartScale - 0.001f) {
-            animateMatrixTo(gestureStartMatrix, 220L)
+        if (scaleNow < baseScale - 0.001f) {
+            animateMatrixTo(baseMatrix, 220L)
             return
         }
         val targetMatrix = Matrix(screenMatrix)
@@ -834,8 +841,13 @@ class TransformCropView @JvmOverloads constructor(
     }
 
     private fun moveCrop(x: Float, y: Float) {
-        val safeX = x.coerceIn(contentLeft, contentLeft + contentWidth)
-        val safeY = y.coerceIn(contentTop, contentTop + contentHeight)
+        val b = cropBoundsAtDragStart
+        val leftBound = if (b.isEmpty) contentLeft else b.left
+        val rightBound = if (b.isEmpty) contentLeft + contentWidth else b.right
+        val topBound = if (b.isEmpty) contentTop else b.top
+        val bottomBound = if (b.isEmpty) contentTop + contentHeight else b.bottom
+        val safeX = x.coerceIn(leftBound, rightBound)
+        val safeY = y.coerceIn(topBound, bottomBound)
         when (activeHandle) {
             0 -> {
                 cropRect.left = safeX.coerceAtMost(cropRect.right - MIN_CROP_SIZE)
