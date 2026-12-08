@@ -11,6 +11,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.util.AttributeSet
+import android.util.Log
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
@@ -85,6 +86,7 @@ class TransformCropView @JvmOverloads constructor(
     private var settleAnimator: ValueAnimator? = null
     private var motionAnimator: ValueAnimator? = null
     private var gestureStartScale = 1f
+    private var pinchGestureActive = false
     private var orientationQuarterTurns = 0
     private var cropDrawRotation = 0f
     private val preRotationMatrix = Matrix()
@@ -488,6 +490,10 @@ class TransformCropView @JvmOverloads constructor(
         handle(cropRect.right, cropRect.top)
         handle(cropRect.left, cropRect.bottom)
         handle(cropRect.right, cropRect.bottom)
+        handle(cropRect.centerX(), cropRect.top)
+        handle(cropRect.centerX(), cropRect.bottom)
+        handle(cropRect.left, cropRect.centerY())
+        handle(cropRect.right, cropRect.centerY())
         canvas.restore()
     }
 
@@ -501,10 +507,12 @@ class TransformCropView @JvmOverloads constructor(
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                pinchGestureActive = false
                 lastX = event.x
                 lastY = event.y
                 gestureStartScale = currentScale()
                 activeHandle = findHandle(event.x, event.y)
+                Log.d("CropGesture", "down handle=$activeHandle x=${event.x} y=${event.y}")
                 mode = if (activeHandle >= 0) Mode.CROP else Mode.TRANSFORM
                 if (mode == Mode.CROP) {
                     cropGestureActive = true
@@ -518,6 +526,7 @@ class TransformCropView @JvmOverloads constructor(
 
             MotionEvent.ACTION_POINTER_DOWN -> {
                 if (mode == Mode.TRANSFORM && event.pointerCount >= 2) {
+                    pinchGestureActive = true
                     gestureStartScale = currentScale()
                     gestureStartMatrix.set(screenMatrix)
                     lastDistance = distance(event)
@@ -580,6 +589,7 @@ class TransformCropView @JvmOverloads constructor(
                     commitCropPreview()
                 } else {
                     settle(vx, vy)
+                    pinchGestureActive = false
                 }
                 return true
             }
@@ -725,7 +735,8 @@ class TransformCropView @JvmOverloads constructor(
         if (width <= 0f || height <= 0f) return
 
         val scaleNow = currentScale()
-        if (scaleNow <= baseScale + 0.001f) {
+        Log.d("CropGesture", "settle pinch=$pinchGestureActive vx=$velocityX vy=$velocityY scale=$scaleNow base=$baseScale bounds=$currentBounds")
+        if (pinchGestureActive && scaleNow <= baseScale + 0.001f) {
             animateMatrixTo(baseMatrix, 220L)
             return
         }
@@ -743,10 +754,20 @@ class TransformCropView @JvmOverloads constructor(
         // 鍐呭姣旇鍓澶э細淇濊瘉瑕嗙洊瑁佸壀妗嗭紙涓嶈兘闇查粦杈癸級銆?
         // 鍐呭姣旇鍓灏忥細淇濊瘉瀹屾暣钀藉湪瑁佸壀妗嗗唴銆?
         if (width >= cropRect.width()) {
-            if (targetBounds[0] > cropRect.left) {
-                dx = cropRect.left - targetBounds[0]
-            } else if (targetBounds[2] < cropRect.right) {
-                dx = cropRect.right - targetBounds[2]
+            when {
+                velocityX > 50f -> {
+                    // 向右拖动：让纹理右边贴住裁剪框右边，允许回弹到最右。
+                    dx = cropRect.right - targetBounds[2]
+                }
+                velocityX < -50f -> {
+                    dx = cropRect.left - targetBounds[0]
+                }
+                targetBounds[0] > cropRect.left -> {
+                    dx = cropRect.left - targetBounds[0]
+                }
+                targetBounds[2] < cropRect.right -> {
+                    dx = cropRect.right - targetBounds[2]
+                }
             }
         } else {
             if (targetBounds[0] < cropRect.left) {
@@ -830,10 +851,23 @@ class TransformCropView @JvmOverloads constructor(
                 best = i
             }
         }
-        return best
+        if (best >= 0) return best
+
+        // 四边 handle，命中优先级低于四角。
+        val edgeSlop = HANDLE_RADIUS
+        if (abs(x - cropRect.left) <= edgeSlop &&
+            y in cropRect.top..cropRect.bottom) return 4
+        if (abs(y - cropRect.top) <= edgeSlop &&
+            x in cropRect.left..cropRect.right) return 5
+        if (abs(x - cropRect.right) <= edgeSlop &&
+            y in cropRect.top..cropRect.bottom) return 6
+        if (abs(y - cropRect.bottom) <= edgeSlop &&
+            x in cropRect.left..cropRect.right) return 7
+        return -1
     }
 
     private fun moveCrop(x: Float, y: Float) {
+        Log.d("CropGesture", "move handle=$activeHandle x=$x y=$y crop=$cropRect")
         val b = cropBoundsAtDragStart
         val leftBound = if (b.isEmpty) contentLeft else b.left
         val rightBound = if (b.isEmpty) contentLeft + contentWidth else b.right
@@ -858,6 +892,10 @@ class TransformCropView @JvmOverloads constructor(
                 cropRect.right = safeX.coerceAtLeast(cropRect.left + MIN_CROP_SIZE)
                 cropRect.bottom = safeY.coerceAtLeast(cropRect.top + MIN_CROP_SIZE)
             }
+            4 -> cropRect.left = safeX.coerceAtMost(cropRect.right - MIN_CROP_SIZE)
+            5 -> cropRect.top = safeY.coerceAtMost(cropRect.bottom - MIN_CROP_SIZE)
+            6 -> cropRect.right = safeX.coerceAtLeast(cropRect.left + MIN_CROP_SIZE)
+            7 -> cropRect.bottom = safeY.coerceAtLeast(cropRect.top + MIN_CROP_SIZE)
         }
         invalidate()
     }
