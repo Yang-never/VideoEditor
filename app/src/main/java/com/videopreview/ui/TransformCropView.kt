@@ -741,35 +741,45 @@ class TransformCropView @JvmOverloads constructor(
         val height = currentBounds[3] - currentBounds[1]
         if (width <= 0f || height <= 0f) return
 
-        val scaleNow = currentScale()
-        Log.d("CropGesture", "settle pinch=$pinchGestureActive vx=$velocityX vy=$velocityY scale=$scaleNow base=$baseScale bounds=$currentBounds")
-        if (pinchGestureActive && scaleNow <= baseScale + 0.001f) {
-            animateMatrixTo(baseMatrix, 220L)
-            return
-        }
+        val currentScale = currentScale()
+        Log.d(
+            "CropGesture",
+            "settle vx=$velocityX vy=$velocityY scale=$currentScale bounds=$currentBounds crop=$cropRect",
+        )
+
+        // 参考 CropView.bounceBackToValidPosition：
+        // 1) 保证图片至少回到基准大小，并且覆盖裁剪框；
+        // 2) 只对真正越界的边做贴边，不按速度无条件吸附到另一边。
         val targetMatrix = Matrix(screenMatrix)
+        val baseFactor = max(
+            contentWidth / width,
+            contentHeight / height,
+        ).coerceAtLeast(1f)
+        val coverFactor = max(
+            cropRect.width() / width,
+            cropRect.height() / height,
+        ).coerceAtLeast(1f)
+        val factor = max(baseFactor, coverFactor)
+        if (factor > 1.001f) {
+            targetMatrix.postScale(
+                factor,
+                factor,
+                cropRect.centerX(),
+                cropRect.centerY(),
+            )
+        }
+
         val targetBounds = contentBounds(targetMatrix)
+        val targetWidth = targetBounds[2] - targetBounds[0]
+        val targetHeight = targetBounds[3] - targetBounds[1]
         var dx = 0f
         var dy = 0f
 
-        // 鍐呭姣旇鍓澶э細淇濊瘉瑕嗙洊瑁佸壀妗嗭紙涓嶈兘闇查粦杈癸級銆?
-        // 鍐呭姣旇鍓灏忥細淇濊瘉瀹屾暣钀藉湪瑁佸壀妗嗗唴銆?
-        if (width >= cropRect.width()) {
-            when {
-                // 手指向左滑：把图片向右的内容带进裁剪框，回弹时贴右边界。
-                velocityX < -50f -> {
-                    dx = cropRect.right - targetBounds[2]
-                }
-                // 手指向右滑：回弹时贴左边界。
-                velocityX > 50f -> {
-                    dx = cropRect.left - targetBounds[0]
-                }
-                targetBounds[0] > cropRect.left -> {
-                    dx = cropRect.left - targetBounds[0]
-                }
-                targetBounds[2] < cropRect.right -> {
-                    dx = cropRect.right - targetBounds[2]
-                }
+        if (targetWidth >= cropRect.width()) {
+            if (targetBounds[0] > cropRect.left) {
+                dx = cropRect.left - targetBounds[0]
+            } else if (targetBounds[2] < cropRect.right) {
+                dx = cropRect.right - targetBounds[2]
             }
         } else {
             if (targetBounds[0] < cropRect.left) {
@@ -779,7 +789,7 @@ class TransformCropView @JvmOverloads constructor(
             }
         }
 
-        if (height >= cropRect.height()) {
+        if (targetHeight >= cropRect.height()) {
             if (targetBounds[1] > cropRect.top) {
                 dy = cropRect.top - targetBounds[1]
             } else if (targetBounds[3] < cropRect.bottom) {
@@ -793,7 +803,8 @@ class TransformCropView @JvmOverloads constructor(
             }
         }
 
-        if (abs(dx) < 0.5f && abs(dy) < 0.5f) {
+        val needsScale = factor > 1.001f
+        if (!needsScale && abs(dx) < 0.5f && abs(dy) < 0.5f) {
             return
         }
         targetMatrix.postTranslate(dx, dy)
