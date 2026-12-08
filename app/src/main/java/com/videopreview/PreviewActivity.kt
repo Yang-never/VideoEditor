@@ -153,6 +153,9 @@ class PreviewActivity : AppCompatActivity() {
         surfaceView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             applyTransformSize()
         }
+        transformView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            applyTransformSize()
+        }
         rotateButton.isEnabled = false
         mirrorButton.isEnabled = false
         cropButton.setOnClickListener { transformView.applyCrop() }
