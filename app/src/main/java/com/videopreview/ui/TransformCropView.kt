@@ -293,36 +293,6 @@ class TransformCropView @JvmOverloads constructor(
         return hypot(matrixValues[0], matrixValues[3]).coerceAtLeast(0.0001f)
     }
 
-    fun applyCrop() {
-        if (!initialized || cropRect.width() < 2f || cropRect.height() < 2f) {
-            return
-        }
-        // C * M锛氬厛鎶?crop 妗嗘槧灏勫埌鍐呭鐭╁舰涓績锛屽啀鎸夊唴瀹圭煩褰㈢缉鏀俱€?
-        val base = FloatArray(9)
-        screenMatrix.getValues(base)
-        screenMatrix.setValues(
-            CropTransformSdk.buildCropScreenMatrix(
-                base = base,
-                contentLeft = 0f,
-                contentTop = 0f,
-                contentWidth = viewWidth.toFloat(),
-                contentHeight = viewHeight.toFloat(),
-                cropLeft = cropRect.left,
-                cropTop = cropRect.top,
-                cropRight = cropRect.right,
-                cropBottom = cropRect.bottom,
-            )
-        )
-        cropRect.set(
-            contentLeft,
-            contentTop,
-            contentLeft + contentWidth,
-            contentTop + contentHeight,
-        )
-        emitMatrix()
-        invalidate()
-    }
-
     fun reset() {
         if (!initialized) return
         cancelMotion()
