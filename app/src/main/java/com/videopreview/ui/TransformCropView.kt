@@ -548,6 +548,10 @@ class TransformCropView @JvmOverloads constructor(
                         val current = currentScale()
                         val minFactor = (baseScale / current).coerceAtLeast(0.0001f)
                         val factor = rawFactor.coerceAtLeast(minFactor)
+                        Log.d(
+                            "PinchDbg",
+                            "current=$current base=$baseScale raw=$rawFactor min=$minFactor applied=$factor",
+                        )
                         screenMatrix.postScale(factor, factor, focusX, focusY)
                     }
                     lastDistance = distance
@@ -755,11 +759,12 @@ class TransformCropView @JvmOverloads constructor(
         // 鍐呭姣旇鍓灏忥細淇濊瘉瀹屾暣钀藉湪瑁佸壀妗嗗唴銆?
         if (width >= cropRect.width()) {
             when {
-                velocityX > 50f -> {
-                    // 向右拖动：让纹理右边贴住裁剪框右边，允许回弹到最右。
+                // 手指向左滑：把图片向右的内容带进裁剪框，回弹时贴右边界。
+                velocityX < -50f -> {
                     dx = cropRect.right - targetBounds[2]
                 }
-                velocityX < -50f -> {
+                // 手指向右滑：回弹时贴左边界。
+                velocityX > 50f -> {
                     dx = cropRect.left - targetBounds[0]
                 }
                 targetBounds[0] > cropRect.left -> {
