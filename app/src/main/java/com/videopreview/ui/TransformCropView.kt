@@ -556,7 +556,10 @@ class TransformCropView @JvmOverloads constructor(
                     }
                     lastDistance = distance
                 } else {
-                    screenMatrix.postTranslate(event.x - lastX, event.y - lastY)
+                    val dx = event.x - lastX
+                    val dy = event.y - lastY
+                    screenMatrix.postTranslate(dx, dy)
+                    Log.d("PanDbg", "pan dx=$dx dy=$dy")
                     lastX = event.x
                     lastY = event.y
                 }
@@ -745,12 +748,6 @@ class TransformCropView @JvmOverloads constructor(
             return
         }
         val targetMatrix = Matrix(screenMatrix)
-        if (abs(velocityX) > 60f || abs(velocityY) > 60f) {
-            targetMatrix.postTranslate(
-                velocityX * 0.16f,
-                velocityY * 0.16f,
-            )
-        }
         val targetBounds = contentBounds(targetMatrix)
         var dx = 0f
         var dy = 0f
@@ -902,7 +899,37 @@ class TransformCropView @JvmOverloads constructor(
             6 -> cropRect.right = safeX.coerceAtLeast(cropRect.left + MIN_CROP_SIZE)
             7 -> cropRect.bottom = safeY.coerceAtLeast(cropRect.top + MIN_CROP_SIZE)
         }
+        clampCropToBounds(leftBound, topBound, rightBound, bottomBound)
+        Log.d("CropBounds", "moved crop=$cropRect bounds=($leftBound,$topBound,$rightBound,$bottomBound)")
         invalidate()
+    }
+
+    private fun clampCropToBounds(leftBound: Float, topBound: Float, rightBound: Float, bottomBound: Float) {
+        val minSize = MIN_CROP_SIZE.coerceAtMost(rightBound - leftBound)
+        if (cropRect.width() >= rightBound - leftBound) {
+            cropRect.left = leftBound
+            cropRect.right = rightBound
+        } else {
+            if (cropRect.left < leftBound) {
+                cropRect.offset(leftBound - cropRect.left, 0f)
+            }
+            if (cropRect.right > rightBound) {
+                cropRect.offset(rightBound - cropRect.right, 0f)
+            }
+        }
+        if (cropRect.height() >= bottomBound - topBound) {
+            cropRect.top = topBound
+            cropRect.bottom = bottomBound
+        } else {
+            if (cropRect.top < topBound) {
+                cropRect.offset(0f, topBound - cropRect.top)
+            }
+            if (cropRect.bottom > bottomBound) {
+                cropRect.offset(0f, bottomBound - cropRect.bottom)
+            }
+        }
+        if (cropRect.width() < minSize) cropRect.right = cropRect.left + minSize
+        if (cropRect.height() < minSize) cropRect.bottom = cropRect.top + minSize
     }
 
     private fun distance(event: MotionEvent): Float {
