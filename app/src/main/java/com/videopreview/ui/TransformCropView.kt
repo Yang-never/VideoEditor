@@ -305,21 +305,20 @@ class TransformCropView @JvmOverloads constructor(
         if (cropRect.width() <= 0f || cropRect.height() <= 0f) return 1f
         val w = cropRect.width()
         val h = cropRect.height()
-        return if (displayRotation == 90f) h / w else w / h
+        val deg = (displayRotation % 360f).toInt()
+        return if (deg == 90 || deg == 270) h / w else w / h
     }
 
     fun animateRotation90() {
         if (!initialized) return
         displayAnimator?.cancel()
         val targetRotation = if (displayRotation == 0f) 90f else 0f
+        val bounds = contentBounds(screenMatrix)
         val rotated = CropTransformSdk.rotatedBounds(
-            cropRect.left, cropRect.top, cropRect.right, cropRect.bottom,
+            bounds[0], bounds[1], bounds[2], bounds[3],
             viewWidth / 2f, viewHeight / 2f, -targetRotation,
         )
-        val targetScale = if (targetRotation == 0f) 1f else min(
-            viewWidth / (rotated[2] - rotated[0]).coerceAtLeast(1f),
-            viewHeight / (rotated[3] - rotated[1]).coerceAtLeast(1f),
-        ).coerceAtMost(1f)
+        val targetScale = 1f
         val fromRotation = displayRotation
         val fromScale = displayScale
         displayAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -508,39 +507,20 @@ class TransformCropView @JvmOverloads constructor(
         onMatrixChanged?.invoke(ndcMatrix.copyOf())
 
         // 预览使用完整 SurfaceView viewport；这里单独生成 full-viewport NDC 矩阵。
+        val previewScreenValues = CropTransformSdk.multiplyMatrix(displayValues, matrixValues)
         val pv = FloatArray(16)
         val pxs = 2f / viewWidth
         val pys = -2f / viewHeight
-        pv[0] = pxs * matrixValues[0] - matrixValues[6]
-        pv[4] = pxs * matrixValues[1] - matrixValues[7]
-        pv[12] = pxs * matrixValues[2] - matrixValues[8]
-        pv[1] = pys * matrixValues[3] + matrixValues[6]
-        pv[5] = pys * matrixValues[4] + matrixValues[7]
-        pv[13] = matrixValues[8] + pys * matrixValues[5]
-        pv[3] = matrixValues[6]
-        pv[7] = matrixValues[7]
+        pv[0] = pxs * previewScreenValues[0] - previewScreenValues[6]
+        pv[4] = pxs * previewScreenValues[1] - previewScreenValues[7]
+        pv[12] = pxs * previewScreenValues[2] - previewScreenValues[8]
+        pv[1] = pys * previewScreenValues[3] + previewScreenValues[6]
+        pv[5] = pys * previewScreenValues[4] + previewScreenValues[7]
+        pv[13] = previewScreenValues[8] + pys * previewScreenValues[5]
+        pv[3] = previewScreenValues[6]
+        pv[7] = previewScreenValues[7]
         pv[10] = 1f
-        pv[15] = matrixValues[8]
-        if (displayRotation != 0f || displayScale != 1f) {
-            val rad = Math.toRadians((-displayRotation).toDouble())
-            val c = kotlin.math.cos(rad).toFloat() * displayScale
-            val sn = kotlin.math.sin(rad).toFloat() * displayScale
-            val rot = floatArrayOf(
-                c, sn, 0f, 0f,
-                -sn, c, 0f, 0f,
-                0f, 0f, 1f, 0f,
-                0f, 0f, 0f, 1f,
-            )
-            val out = FloatArray(16)
-            for (col in 0 until 4) for (row in 0 until 4) {
-                var sum = 0f
-                for (k in 0 until 4) sum += rot[k * 4 + row] * pv[col * 4 + k]
-                out[col * 4 + row] = sum
-            }
-            out.copyInto(pv)
-        }
-        pv[10] = 1f
-        pv[15] = matrixValues[8]
+        pv[15] = previewScreenValues[8]
         onPreviewMatrixChanged?.invoke(pv)
     }
 
