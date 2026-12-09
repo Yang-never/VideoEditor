@@ -4,7 +4,17 @@
 
     <!-- 主页 -->
     <string name="main_title">视频预览（音画同步 + 视频缩略图 + 静音导出）</string>
-    <string name="main_desc">MediaExtractor + MediaCodec + SurfaceView + AudioTrack 的零拷贝视频预览。\n\n视频用 ES3 + VAO 绘制，音频用 AudioTrack 播放，画面以音频播放头为主时钟做同步；底部缩略图轨道可以拖动游标 Seek，播放中会先暂停再 Seek。</string>
+    <string name="main_desc">当前分支功能：
+
+✔ 视频预览 + 音画同步
+✔ 缩略图时间轴 / 拖动 Seek
+✔ 时间轴裁剪 / 循环播放 / 静音
+✔ 自由裁剪框 + 四角四边拖动
+✔ 单指平移 / 双指缩放 / 回弹
+✔ 裁剪区域自适应画幅导出
+✔ MP4 写入系统媒体库
+
+水平旋转 90°：当前分支开发中，旋转按钮已开放，仍在校验。</string>
     <string name="btn_pick_video">选择视频</string>
 
     <!-- 预览页 -->

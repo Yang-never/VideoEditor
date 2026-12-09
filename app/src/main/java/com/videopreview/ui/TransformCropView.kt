@@ -312,12 +312,14 @@ class TransformCropView @JvmOverloads constructor(
         if (!initialized) return
         displayAnimator?.cancel()
         val targetRotation = if (displayRotation == 0f) 90f else 0f
-        val bounds = contentBounds(screenMatrix)
         val rotated = CropTransformSdk.rotatedBounds(
-            bounds[0], bounds[1], bounds[2], bounds[3],
-            viewWidth / 2f, viewHeight / 2f, targetRotation,
+            cropRect.left, cropRect.top, cropRect.right, cropRect.bottom,
+            viewWidth / 2f, viewHeight / 2f, -targetRotation,
         )
-        val targetScale = 1f
+        val targetScale = if (targetRotation == 0f) 1f else min(
+            viewWidth / (rotated[2] - rotated[0]).coerceAtLeast(1f),
+            viewHeight / (rotated[3] - rotated[1]).coerceAtLeast(1f),
+        ).coerceAtMost(1f)
         val fromRotation = displayRotation
         val fromScale = displayScale
         displayAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -338,7 +340,7 @@ class TransformCropView @JvmOverloads constructor(
         val values = CropTransformSdk.buildRotationMatrix(
             centerX = viewWidth / 2f,
             centerY = viewHeight / 2f,
-            degrees = displayRotation,
+            degrees = -displayRotation,
             scale = displayScale,
         )
         return Matrix().apply { setValues(values) }
@@ -356,6 +358,9 @@ class TransformCropView @JvmOverloads constructor(
         if (!initialized) return
         cancelMotion()
         settleAnimator?.cancel()
+        displayAnimator?.cancel()
+        displayRotation = 0f
+        displayScale = 1f
         val startMatrix = FloatArray(9)
         val targetMatrix = FloatArray(9)
         screenMatrix.getValues(startMatrix)
@@ -517,7 +522,7 @@ class TransformCropView @JvmOverloads constructor(
         pv[10] = 1f
         pv[15] = matrixValues[8]
         if (displayRotation != 0f || displayScale != 1f) {
-            val rad = Math.toRadians(displayRotation.toDouble())
+            val rad = Math.toRadians((-displayRotation).toDouble())
             val c = kotlin.math.cos(rad).toFloat() * displayScale
             val sn = kotlin.math.sin(rad).toFloat() * displayScale
             val rot = floatArrayOf(
