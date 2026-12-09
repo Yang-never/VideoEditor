@@ -25,6 +25,8 @@ data class ExportConfig(
     val muteAudio: Boolean = false,
     /** content-relative NDC 变换矩阵；null 表示使用原始完整画面。 */
     val transform: FloatArray? = null,
+    /** 导出画幅宽高比；null 表示沿用源视频显示比例。 */
+    val outputAspect: Float? = null,
 )
 
 data class ExportRequest(

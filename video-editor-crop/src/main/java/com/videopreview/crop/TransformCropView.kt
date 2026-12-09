@@ -296,6 +296,11 @@ class TransformCropView @JvmOverloads constructor(
         return hypot(matrixValues[0], matrixValues[3]).coerceAtLeast(0.0001f)
     }
 
+    fun cropAspect(): Float {
+        if (cropRect.width() <= 0f || cropRect.height() <= 0f) return 1f
+        return cropRect.width() / cropRect.height()
+    }
+
     fun reset() {
         if (!initialized) return
         cancelMotion()

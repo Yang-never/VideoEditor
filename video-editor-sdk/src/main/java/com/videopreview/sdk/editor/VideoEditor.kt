@@ -75,6 +75,7 @@ class VideoEditor(
     private var exportJob: Job? = null
     private var previewEventsJob: Job? = null
     private var previewTransform: FloatArray? = null
+    private var exportAspect: Float? = null
 
     init {
         bindPreview(previewEngine)
@@ -146,6 +147,10 @@ class VideoEditor(
 
     fun setExportTransform(matrix: FloatArray?) {
         dispatch(EditorCommand.ExportTransformChanged(matrix))
+    }
+
+    fun setExportAspect(aspect: Float?) {
+        exportAspect = aspect?.takeIf { it.isFinite() && it > 0f }
     }
 
     // ---------------------------------------------------------------------
@@ -412,6 +417,7 @@ class VideoEditor(
                         config = ExportConfig(
                             muteAudio = muted,
                             transform = previewTransform,
+                            outputAspect = exportAspect,
                         ),
                     )
                 ).collect { event ->

@@ -140,7 +140,10 @@ class PreviewActivity : AppCompatActivity() {
         mirrorButton = findViewById(R.id.mirrorButton)
         resetTransformButton = findViewById(R.id.resetTransformButton)
 
-        transformView.onMatrixChanged = { matrix -> editor?.setExportTransform(matrix) }
+        transformView.onMatrixChanged = { matrix ->
+            editor?.setExportTransform(matrix)
+            editor?.setExportAspect(transformView.cropAspect())
+        }
         transformView.onPreviewMatrixChanged = { matrix ->
             editor?.setPreviewTransform(matrix)
         }

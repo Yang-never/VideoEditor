@@ -54,6 +54,7 @@ class VideoExporter(private val context: Context) {
         trimStartUs: Long = 0L,
         trimEndUs: Long = Long.MAX_VALUE,
         transform: FloatArray? = null,
+        outputAspect: Float? = null,
         onProgress: ((Int) -> Unit)? = null,
     ): Result {
         val outputName = "VideoPreview_${
@@ -98,8 +99,17 @@ class VideoExporter(private val context: Context) {
             }
             val displayWidth = if (rotation % 180 == 0) sourceWidth else sourceHeight
             val displayHeight = if (rotation % 180 == 0) sourceHeight else sourceWidth
-            val outputWidth = (displayWidth / 2 * 2).coerceAtLeast(2)
-            val outputHeight = (displayHeight / 2 * 2).coerceAtLeast(2)
+            val sourceAspect = displayWidth.toFloat() / displayHeight
+            val aspect = (outputAspect ?: sourceAspect).coerceIn(0.05f, 20f)
+            val outputWidth: Int
+            val outputHeight: Int
+            if (aspect >= sourceAspect) {
+                outputWidth = (displayWidth / 2 * 2).coerceAtLeast(2)
+                outputHeight = (outputWidth / aspect).toInt().let { it / 2 * 2 }.coerceAtLeast(2)
+            } else {
+                outputHeight = (displayHeight / 2 * 2).coerceAtLeast(2)
+                outputWidth = (outputHeight * aspect).toInt().let { it / 2 * 2 }.coerceAtLeast(2)
+            }
             val frameRate = sourceFormat.getIntOrZero(MediaFormat.KEY_FRAME_RATE)
                 .takeIf { it in 15..60 } ?: 30
 
@@ -113,7 +123,7 @@ class VideoExporter(private val context: Context) {
             extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
             eglCore = EglCore().also { it.makeCurrentOffscreen() }
-            renderer = TextureRenderer(eglCore).also {
+            renderer = TextureRenderer(eglCore, fillViewport = true).also {
                 it.setVideoSize(sourceWidth, sourceHeight)
                 it.setRotation(rotation)
                 it.setTransform(transform)
