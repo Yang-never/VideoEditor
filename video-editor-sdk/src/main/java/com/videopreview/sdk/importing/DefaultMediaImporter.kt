@@ -12,46 +12,26 @@ import kotlinx.coroutines.withContext
 /**
  * 默认导入器：只读取元数据，不启动 MediaCodec。
  *
- * 兼容性回退是可选端口：
- * - 有平台解码器：完全走原来的 MediaCodec 路径。
- * - 没有平台解码器：调用注入的 [MediaNormalizer]（通常是 FFmpeg bridge），
- *   得到平台可消费的缓存文件后再返回。
- * - 没有注入 normalizer：明确失败，不隐式引入 native 依赖。
+ * 只走平台 MediaCodec 能力探测：
+ * - 平台解码器可用：直接返回元数据，交给预览/导出引擎。
+ * - 平台解码器不可用：明确失败，不引入任何 native 转码依赖。
+ *
+ * 转码到兼容格式属于宿主自己的扩展点，SDK 本身不感知任何具体编解码实现。
  *
  * Photo Picker / 权限仍由宿主处理。
  */
 class DefaultMediaImporter(
     private val context: Context,
-    private val normalizer: MediaNormalizer? = null,
 ) : MediaImporter {
 
     val id: String = "default-importer"
 
     override suspend fun load(source: MediaSource): ImportedMedia = withContext(Dispatchers.IO) {
         val original = read(source)
-        if (original.isCompatible) {
-            return@withContext ImportedMedia(source = source, metadata = original.metadata)
+        check(original.isCompatible) {
+            "当前设备无法解码 ${original.metadata.videoMime.ifBlank { "该视频" }}"
         }
-
-        val fallback = normalizer
-            ?: error(
-                "当前设备无法解码 ${original.metadata.videoMime.ifBlank { "该视频" }}，" +
-                    "且未接入兼容格式转码器"
-            )
-
-        val normalized = fallback.ensureCompatible(source)
-        val normalizedResult = read(normalized)
-        check(normalizedResult.isCompatible) {
-            "FFmpeg 转码后仍无法被 MediaCodec 解码：" +
-                normalizedResult.metadata.videoMime
-        }
-        ImportedMedia(
-            source = normalized.copy(
-                displayName = source.displayName.ifBlank { normalized.displayName },
-                kind = source.kind,
-            ),
-            metadata = normalizedResult.metadata,
-        )
+        ImportedMedia(source = source, metadata = original.metadata)
     }
 
     private fun read(source: MediaSource): ParsedMedia {

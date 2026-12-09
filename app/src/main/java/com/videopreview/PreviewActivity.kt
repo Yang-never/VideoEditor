@@ -29,7 +29,6 @@ import com.videopreview.sdk.preview.DefaultPreviewEngine
 import com.videopreview.sdk.preview.VideoPreviewView
 import com.videopreview.sdk.thumbnail.DefaultThumbnailEngine
 import com.videopreview.sdk.thumbnail.ThumbnailRequest
-import com.videopreview.codec.ffmpeg.FfmpegMediaNormalizer
 import com.videopreview.ui.ThumbnailTrackView
 import com.videopreview.ui.TransformCropView
 import kotlinx.coroutines.Job
@@ -72,7 +71,6 @@ class PreviewActivity : AppCompatActivity() {
     private var displayName: String = ""
     private var currentSource: MediaSource? = null
     private var currentMetadata: MediaMetadata? = null
-    private var mediaNormalizer: FfmpegMediaNormalizer? = null
     private var importJob: Job? = null
     private var thumbnailJob: Job? = null
     private var displayedProgress = 0f
@@ -103,11 +101,9 @@ class PreviewActivity : AppCompatActivity() {
         val source = MediaSource(uri, displayName)
         currentSource = source
 
-        val normalizer = FfmpegMediaNormalizer(applicationContext)
-        mediaNormalizer = normalizer
         val editor = VideoEditor(
             previewEngine = DefaultPreviewEngine(this, surfaceView.holder),
-            exportEngine = DefaultExportEngine(applicationContext, normalizer),
+            exportEngine = DefaultExportEngine(applicationContext),
             thumbnailEngine = DefaultThumbnailEngine(applicationContext),
         )
         this.editor = editor
@@ -128,9 +124,8 @@ class PreviewActivity : AppCompatActivity() {
         }
 
         importJob = lifecycleScope.launch {
-            infoText.text = getString(R.string.ffmpeg_normalizing)
             try {
-                val imported = DefaultMediaImporter(applicationContext, normalizer).load(source)
+                val imported = DefaultMediaImporter(applicationContext).load(source)
                 currentSource = imported.source
                 infoText.text = getString(R.string.preview_preparing)
                 editor.attach(imported.source)
@@ -469,8 +464,6 @@ class PreviewActivity : AppCompatActivity() {
         dismissExportDialog()
         importJob?.cancel()
         importJob = null
-        mediaNormalizer?.release()
-        mediaNormalizer = null
         thumbnailJob?.cancel()
         thumbnailJob = null
         editor?.cancelThumbnails()
