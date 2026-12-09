@@ -51,8 +51,8 @@ class CropTransformSdkTest {
         )
         assertEquals(4f, m[0], 0.0001f)
         assertEquals(1f, m[4], 0.0001f)
-        val leftTopX = m[0] * 0f + m[4] * 0f + m[2]
-        val rightBottomX = m[0] * 25f + m[4] * 100f + m[2]
+        val leftTopX = m[0] * 0f + m[1] * 0f + m[2]
+        val rightBottomX = m[0] * 25f + m[1] * 100f + m[2]
         assertEquals(0f, leftTopX, 0.0001f)
         assertEquals(100f, rightBottomX, 0.0001f)
     }
