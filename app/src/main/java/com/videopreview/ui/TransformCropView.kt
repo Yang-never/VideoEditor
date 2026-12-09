@@ -92,6 +92,12 @@ class TransformCropView @JvmOverloads constructor(
     private var displayRotation = 0f
     private var displayScale = 1f
     private var displayAnimator: ValueAnimator? = null
+    private val initialStateMatrix = FloatArray(9)
+    private val initialStateCrop = RectF()
+    private var initialStateContentLeft = 0f
+    private var initialStateContentTop = 0f
+    private var initialStateContentWidth = 0f
+    private var initialStateContentHeight = 0f
     private val preRotationMatrix = Matrix()
     private val preRotationCropRect = RectF()
     private var cropGestureActive = false
@@ -312,25 +318,52 @@ class TransformCropView @JvmOverloads constructor(
     fun animateRotation90() {
         if (!initialized) return
         displayAnimator?.cancel()
-        val targetRotation = if (displayRotation == 0f) 90f else 0f
-        val bounds = contentBounds(screenMatrix)
-        val rotated = CropTransformSdk.rotatedBounds(
-            bounds[0], bounds[1], bounds[2], bounds[3],
-            viewWidth / 2f, viewHeight / 2f, -targetRotation,
+        settleAnimator?.cancel()
+        val baseScreen = FloatArray(9)
+        screenMatrix.getValues(baseScreen)
+        val baseCrop = RectF(cropRect)
+        val baseContent = floatArrayOf(contentLeft, contentTop, contentLeft + contentWidth, contentTop + contentHeight)
+        val centerX = contentLeft + contentWidth / 2f
+        val centerY = contentTop + contentHeight / 2f
+        val rotatedContent = CropTransformSdk.rotatedBounds(
+            baseContent[0], baseContent[1], baseContent[2], baseContent[3],
+            centerX, centerY, -90f,
         )
-        val targetScale = 1f
-        val fromRotation = displayRotation
-        val fromScale = displayScale
+        val targetScale = min(
+            viewWidth / (rotatedContent[2] - rotatedContent[0]).coerceAtLeast(1f),
+            viewHeight / (rotatedContent[3] - rotatedContent[1]).coerceAtLeast(1f),
+        ).coerceAtMost(1f)
         displayAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 320L
             interpolator = DecelerateInterpolator()
             addUpdateListener { animator ->
                 val t = animator.animatedValue as Float
-                displayRotation = fromRotation + (targetRotation - fromRotation) * t
-                displayScale = fromScale + (targetScale - fromScale) * t
+                val d = CropTransformSdk.buildRotationMatrix(
+                    centerX = centerX,
+                    centerY = centerY,
+                    degrees = -90f * t,
+                    scale = 1f + (targetScale - 1f) * t,
+                )
+                val dm = Matrix().apply { setValues(d) }
+                screenMatrix.setValues(CropTransformSdk.multiplyMatrix(d, baseScreen))
+                val c = RectF(baseCrop); dm.mapRect(c); cropRect.set(c)
+                val cb = RectF(baseContent[0], baseContent[1], baseContent[2], baseContent[3])
+                dm.mapRect(cb)
+                contentLeft = cb.left; contentTop = cb.top
+                contentWidth = cb.width(); contentHeight = cb.height()
                 emitMatrix()
                 invalidate()
             }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    displayRotation = 0f
+                    displayScale = 1f
+                    baseMatrix.set(screenMatrix)
+                    baseScale = currentScale()
+                    emitMatrix()
+                    invalidate()
+                }
+            })
             start()
         }
     }
@@ -358,56 +391,19 @@ class TransformCropView @JvmOverloads constructor(
         cancelMotion()
         settleAnimator?.cancel()
         displayAnimator?.cancel()
+        screenMatrix.setValues(initialStateMatrix)
+        cropRect.set(initialStateCrop)
+        contentLeft = initialStateContentLeft
+        contentTop = initialStateContentTop
+        contentWidth = initialStateContentWidth
+        contentHeight = initialStateContentHeight
         displayRotation = 0f
         displayScale = 1f
-        val startMatrix = FloatArray(9)
-        val targetMatrix = FloatArray(9)
-        screenMatrix.getValues(startMatrix)
-        val target = Matrix()
-        target.setScale(contentWidth / 2f, -contentHeight / 2f)
-        target.postTranslate(
-            contentLeft + contentWidth / 2f,
-            contentTop + contentHeight / 2f,
-        )
-        target.getValues(targetMatrix)
-        val edge = 0f
-        val startCrop = RectF(cropRect)
-        val targetCrop = RectF(
-            contentLeft + edge,
-            contentTop + edge,
-            contentLeft + contentWidth - edge,
-            contentTop + contentHeight - edge,
-        )
-        motionAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 320L
-            interpolator = DecelerateInterpolator()
-            addUpdateListener { animator ->
-                val t = animator.animatedValue as Float
-                val values = FloatArray(9) { index ->
-                    startMatrix[index] + (targetMatrix[index] - startMatrix[index]) * t
-                }
-                screenMatrix.setValues(values)
-                cropRect.set(
-                    startCrop.left + (targetCrop.left - startCrop.left) * t,
-                    startCrop.top + (targetCrop.top - startCrop.top) * t,
-                    startCrop.right + (targetCrop.right - startCrop.right) * t,
-                    startCrop.bottom + (targetCrop.bottom - startCrop.bottom) * t,
-                )
-                emitMatrix()
-                invalidate()
-            }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    screenMatrix.setValues(targetMatrix)
-                    cropRect.set(targetCrop)
-                    orientationQuarterTurns = 0
-                    gestureStartScale = 1f
-                    emitMatrix()
-                    invalidate()
-                }
-            })
-            start()
-        }
+        gestureStartScale = 1f
+        baseMatrix.set(screenMatrix)
+        baseScale = currentScale()
+        emitMatrix()
+        invalidate()
     }
 
     private fun resetInternal() {
@@ -438,6 +434,12 @@ class TransformCropView @JvmOverloads constructor(
         displayAnimator?.cancel()
         displayRotation = 0f
         displayScale = 1f
+        screenMatrix.getValues(initialStateMatrix)
+        initialStateCrop.set(cropRect)
+        initialStateContentLeft = contentLeft
+        initialStateContentTop = contentTop
+        initialStateContentWidth = contentWidth
+        initialStateContentHeight = contentHeight
         gestureStartScale = 1f
         baseMatrix.set(screenMatrix)
         baseScale = currentScale()
