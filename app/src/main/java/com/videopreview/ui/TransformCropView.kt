@@ -1,4 +1,4 @@
-package com.videopreview.crop
+package com.videopreview.ui
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
@@ -11,6 +11,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.util.AttributeSet
+import com.videopreview.crop.CropTransformSdk
 import android.util.Log
 import android.view.MotionEvent
 import android.view.VelocityTracker

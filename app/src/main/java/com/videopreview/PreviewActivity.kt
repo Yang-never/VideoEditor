@@ -31,7 +31,7 @@ import com.videopreview.sdk.thumbnail.DefaultThumbnailEngine
 import com.videopreview.sdk.thumbnail.ThumbnailRequest
 import com.videopreview.codec.ffmpeg.FfmpegMediaNormalizer
 import com.videopreview.ui.ThumbnailTrackView
-import com.videopreview.crop.TransformCropView
+import com.videopreview.ui.TransformCropView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale

@@ -46,7 +46,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
 
-            <com.videopreview.crop.TransformCropView
+            <com.videopreview.ui.TransformCropView
                 android:id="@+id/transformView"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
