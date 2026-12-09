@@ -42,4 +42,6 @@
     <string name="btn_mirror">水平镜像</string>
     <string name="btn_crop">应用裁剪</string>
     <string name="btn_transform_reset">复位</string>
+    <string name="ffmpeg_normalizing">\u6b63\u5728\u8f6c\u7801\u5f53\u524d\u8bbe\u5907\u4e0d\u652f\u6301\u7684\u89c6\u9891\u683c\u5f0f\u2026</string>
+    <string name="toast_import_failed">\u5bfc\u5165\u5931\u8d25</string>
 </resources>

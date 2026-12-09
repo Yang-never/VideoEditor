@@ -11,6 +11,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.util.AttributeSet
+import android.util.Log
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
@@ -396,6 +397,12 @@ class TransformCropView @JvmOverloads constructor(
 
     private fun emitMatrix() {
         if (!initialized) return
+        Log.i(
+            "CropExport",
+            "crop=${cropRect.left},${cropRect.top},${cropRect.right},${cropRect.bottom} " +
+                "content=${contentLeft},${contentTop},${contentWidth},${contentHeight} " +
+                "aspect=${cropAspect()}",
+        )
         screenMatrix.getValues(matrixValues)
         val exportValues = if (
             cropRect.width() > 1f &&

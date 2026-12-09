@@ -14,6 +14,8 @@ data class MediaSource(
     val uri: Uri,
     val displayName: String = "",
     val kind: MediaKind = MediaKind.VIDEO,
+    /** True only for a cache file produced by an injected compatibility normalizer. */
+    val isNormalized: Boolean = false,
 )
 
 /**

@@ -11,6 +11,7 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.util.Log
 import android.provider.MediaStore
 import com.videopreview.sdk.preview.EglCore
 import com.videopreview.sdk.preview.TextureRenderer
@@ -136,6 +137,11 @@ class VideoExporter(private val context: Context) {
                 it.start()
             }
 
+            Log.i(
+                "CropExport",
+                "export display=${displayWidth}x$displayHeight output=${outputWidth}x$outputHeight " +
+                    "aspect=$aspect transform=${transform?.joinToString()}",
+            )
             val encoderFormat = MediaFormat.createVideoFormat(
                 MediaFormat.MIMETYPE_VIDEO_AVC,
                 outputWidth,

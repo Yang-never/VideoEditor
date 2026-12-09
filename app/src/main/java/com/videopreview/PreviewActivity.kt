@@ -24,10 +24,12 @@ import com.videopreview.sdk.core.MediaSource
 import com.videopreview.sdk.core.TimeRange
 import com.videopreview.sdk.editor.VideoEditor
 import com.videopreview.sdk.exporting.DefaultExportEngine
+import com.videopreview.sdk.importing.DefaultMediaImporter
 import com.videopreview.sdk.preview.DefaultPreviewEngine
 import com.videopreview.sdk.preview.VideoPreviewView
 import com.videopreview.sdk.thumbnail.DefaultThumbnailEngine
 import com.videopreview.sdk.thumbnail.ThumbnailRequest
+import com.videopreview.codec.ffmpeg.FfmpegMediaNormalizer
 import com.videopreview.ui.ThumbnailTrackView
 import com.videopreview.crop.TransformCropView
 import kotlinx.coroutines.Job
@@ -70,6 +72,8 @@ class PreviewActivity : AppCompatActivity() {
     private var displayName: String = ""
     private var currentSource: MediaSource? = null
     private var currentMetadata: MediaMetadata? = null
+    private var mediaNormalizer: FfmpegMediaNormalizer? = null
+    private var importJob: Job? = null
     private var thumbnailJob: Job? = null
     private var displayedProgress = 0f
     private var previewRotated = false
@@ -99,9 +103,11 @@ class PreviewActivity : AppCompatActivity() {
         val source = MediaSource(uri, displayName)
         currentSource = source
 
+        val normalizer = FfmpegMediaNormalizer(applicationContext)
+        mediaNormalizer = normalizer
         val editor = VideoEditor(
             previewEngine = DefaultPreviewEngine(this, surfaceView.holder),
-            exportEngine = DefaultExportEngine(applicationContext),
+            exportEngine = DefaultExportEngine(applicationContext, normalizer),
             thumbnailEngine = DefaultThumbnailEngine(applicationContext),
         )
         this.editor = editor
@@ -121,7 +127,23 @@ class PreviewActivity : AppCompatActivity() {
             }
         }
 
-        editor.attach(source)
+        importJob = lifecycleScope.launch {
+            infoText.text = getString(R.string.ffmpeg_normalizing)
+            try {
+                val imported = DefaultMediaImporter(applicationContext, normalizer).load(source)
+                currentSource = imported.source
+                infoText.text = getString(R.string.preview_preparing)
+                editor.attach(imported.source)
+            } catch (error: Throwable) {
+                Log.e(TAG, "media import failed", error)
+                Toast.makeText(
+                    this@PreviewActivity,
+                    error.message ?: getString(R.string.toast_import_failed),
+                    Toast.LENGTH_LONG,
+                ).show()
+                finish()
+            }
+        }
     }
 
     private fun bindViews() {
@@ -445,6 +467,10 @@ class PreviewActivity : AppCompatActivity() {
     override fun onDestroy() {
         Log.i(TAG, "onDestroy")
         dismissExportDialog()
+        importJob?.cancel()
+        importJob = null
+        mediaNormalizer?.release()
+        mediaNormalizer = null
         thumbnailJob?.cancel()
         thumbnailJob = null
         editor?.cancelThumbnails()
