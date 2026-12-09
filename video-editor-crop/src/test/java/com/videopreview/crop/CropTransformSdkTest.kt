@@ -34,6 +34,29 @@ class CropTransformSdkTest {
         assertEquals(-50f, m[5], 0.0001f)
     }
 
+
+    @Test
+    fun nonSquareCropFillsOutputWithoutLetterbox() {
+        val base = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+        val m = CropTransformSdk.buildCropScreenMatrix(
+            base = base,
+            contentLeft = 0f,
+            contentTop = 0f,
+            contentWidth = 100f,
+            contentHeight = 100f,
+            cropLeft = 0f,
+            cropTop = 0f,
+            cropRight = 25f,
+            cropBottom = 100f,
+        )
+        assertEquals(4f, m[0], 0.0001f)
+        assertEquals(1f, m[4], 0.0001f)
+        val leftTopX = m[0] * 0f + m[4] * 0f + m[2]
+        val rightBottomX = m[0] * 25f + m[4] * 100f + m[2]
+        assertEquals(0f, leftTopX, 0.0001f)
+        assertEquals(100f, rightBottomX, 0.0001f)
+    }
+
     @Test
     fun centerCropMapsCenterToCenter() {
         val m = CropTransformSdk.buildCropMatrix(0.25f, 0.25f, 0.75f, 0.75f)

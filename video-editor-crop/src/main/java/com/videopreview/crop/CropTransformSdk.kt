@@ -56,15 +56,17 @@ object CropTransformSdk {
     ): FloatArray {
         val cropWidth = (cropRight - cropLeft).coerceAtLeast(1f)
         val cropHeight = (cropBottom - cropTop).coerceAtLeast(1f)
-        // 裁剪后保持纹理等比，不能分别用 sx/sy 拉伸。
-        val scale = minOf(contentWidth / cropWidth, contentHeight / cropHeight)
+        // 导出目标固定为完整内容区域。分别映射 x/y，保证裁剪区域
+        // 无黑边地铺满输出；预览矩阵使用独立路径，不受影响。
+        val scaleX = contentWidth / cropWidth
+        val scaleY = contentHeight / cropHeight
         val tx = contentLeft + contentWidth / 2f -
-            (cropLeft + cropRight) / 2f * scale
+            (cropLeft + cropRight) / 2f * scaleX
         val ty = contentTop + contentHeight / 2f -
-            (cropTop + cropBottom) / 2f * scale
+            (cropTop + cropBottom) / 2f * scaleY
         return floatArrayOf(
-            scale * base[0], scale * base[1], scale * base[2] + tx,
-            scale * base[3], scale * base[4], scale * base[5] + ty,
+            scaleX * base[0], scaleX * base[1], scaleX * base[2] + tx,
+            scaleY * base[3], scaleY * base[4], scaleY * base[5] + ty,
             0f, 0f, 1f,
         )
     }
