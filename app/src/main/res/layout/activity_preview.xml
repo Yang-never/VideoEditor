@@ -81,9 +81,9 @@
             android:id="@+id/rotateButton"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:enabled="false"
             android:layout_weight="1"
             android:minWidth="0dp"
-            android:enabled="false"
             android:text="@string/btn_rotate"
             android:textAllCaps="false"
             android:textSize="12sp" />

@@ -76,6 +76,66 @@ object CropTransformSdk {
      *
      * result = base * crop，先做裁剪归一化，再应用用户缩放/平移/旋转/镜像。
      */
+
+    /** 2D 旋转+缩放矩阵，围绕 center。 */
+    fun buildRotationMatrix(
+        centerX: Float,
+        centerY: Float,
+        degrees: Float,
+        scale: Float,
+    ): FloatArray {
+        val rad = Math.toRadians(degrees.toDouble())
+        val c = kotlin.math.cos(rad).toFloat() * scale
+        val s = kotlin.math.sin(rad).toFloat() * scale
+        return floatArrayOf(
+            c, s, centerX - c * centerX - s * centerY,
+            -s, c, centerY + s * centerX - c * centerY,
+            0f, 0f, 1f,
+        )
+    }
+
+    /** 旋转后的矩形包围盒，返回 left,top,right,bottom。 */
+    fun rotatedBounds(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        centerX: Float,
+        centerY: Float,
+        degrees: Float,
+    ): FloatArray {
+        val rad = Math.toRadians(degrees.toDouble())
+        val c = kotlin.math.cos(rad).toFloat()
+        val s = kotlin.math.sin(rad).toFloat()
+        val pts = floatArrayOf(left, top, right, top, right, bottom, left, bottom)
+        var minX = Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        var i = 0
+        while (i < pts.size) {
+            val dx = pts[i] - centerX
+            val dy = pts[i + 1] - centerY
+            val x = centerX + dx * c - dy * s
+            val y = centerY + dx * s + dy * c
+            minX = minOf(minX, x); maxX = maxOf(maxX, x)
+            minY = minOf(minY, y); maxY = maxOf(maxY, y)
+            i += 2
+        }
+        return floatArrayOf(minX, minY, maxX, maxY)
+    }
+
+    /** 3x3 列主序矩阵乘法。 */
+    fun multiplyMatrix(a: FloatArray, b: FloatArray): FloatArray {
+        val out = FloatArray(9)
+        for (row in 0 until 3) for (col in 0 until 3) {
+            var sum = 0f
+            for (k in 0 until 3) sum += a[k * 3 + row] * b[col * 3 + k]
+            out[col * 3 + row] = sum
+        }
+        return out
+    }
+
     fun compose(base: FloatArray, crop: FloatArray): FloatArray {
         require(base.size == 16 && crop.size == 16)
         val out = FloatArray(16)

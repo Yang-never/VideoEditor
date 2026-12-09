@@ -181,6 +181,7 @@ class PreviewActivity : AppCompatActivity() {
         }
         rotateButton.isEnabled = false
         mirrorButton.isEnabled = false
+        rotateButton.setOnClickListener { transformView.animateRotation90() }
         resetTransformButton.setOnClickListener { transformView.reset() }
 
         thumbnailTrack.setOnSeekListener { progress, isFinal ->

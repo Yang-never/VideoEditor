@@ -89,6 +89,9 @@ class TransformCropView @JvmOverloads constructor(
     private var pinchGestureActive = false
     private var orientationQuarterTurns = 0
     private var cropDrawRotation = 0f
+    private var displayRotation = 0f
+    private var displayScale = 1f
+    private var displayAnimator: ValueAnimator? = null
     private val preRotationMatrix = Matrix()
     private val preRotationCropRect = RectF()
     private var cropGestureActive = false
@@ -300,7 +303,60 @@ class TransformCropView @JvmOverloads constructor(
 
     fun cropAspect(): Float {
         if (cropRect.width() <= 0f || cropRect.height() <= 0f) return 1f
-        return cropRect.width() / cropRect.height()
+        val w = cropRect.width()
+        val h = cropRect.height()
+        return if (displayRotation == 90f) h / w else w / h
+    }
+
+    fun animateRotation90() {
+        if (!initialized) return
+        displayAnimator?.cancel()
+        val targetRotation = if (displayRotation == 0f) 90f else 0f
+        val bounds = contentBounds(screenMatrix)
+        val rotated = CropTransformSdk.rotatedBounds(
+            bounds[0], bounds[1], bounds[2], bounds[3],
+            viewWidth / 2f, viewHeight / 2f, targetRotation,
+        )
+        val targetScale = if (targetRotation == 0f) {
+            1f
+        } else {
+            min(
+                viewWidth / (rotated[2] - rotated[0]).coerceAtLeast(1f),
+                viewHeight / (rotated[3] - rotated[1]).coerceAtLeast(1f),
+            ).coerceAtMost(1f)
+        }
+        val fromRotation = displayRotation
+        val fromScale = displayScale
+        displayAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 320L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { animator ->
+                val t = animator.animatedValue as Float
+                displayRotation = fromRotation + (targetRotation - fromRotation) * t
+                displayScale = fromScale + (targetScale - fromScale) * t
+                emitMatrix()
+                invalidate()
+            }
+            start()
+        }
+    }
+
+    private fun displayMatrix(): Matrix {
+        val values = CropTransformSdk.buildRotationMatrix(
+            centerX = viewWidth / 2f,
+            centerY = viewHeight / 2f,
+            degrees = displayRotation,
+            scale = displayScale,
+        )
+        return Matrix().apply { setValues(values) }
+    }
+
+    private fun toBase(x: Float, y: Float): FloatArray {
+        val inv = Matrix()
+        if (!displayMatrix().invert(inv)) return floatArrayOf(x, y)
+        val p = floatArrayOf(x, y)
+        inv.mapPoints(p)
+        return p
     }
 
     fun reset() {
@@ -382,6 +438,9 @@ class TransformCropView @JvmOverloads constructor(
             contentTop + contentHeight,
         )
         cropDrawRotation = 0f
+        displayAnimator?.cancel()
+        displayRotation = 0f
+        displayScale = 1f
         gestureStartScale = 1f
         baseMatrix.set(screenMatrix)
         baseScale = currentScale()
@@ -405,6 +464,8 @@ class TransformCropView @JvmOverloads constructor(
                 "aspect=${cropAspect()}",
         )
         screenMatrix.getValues(matrixValues)
+        val displayValues = FloatArray(9)
+        displayMatrix().getValues(displayValues)
         val exportValues = if (
             cropRect.width() > 1f &&
             cropRect.height() > 1f &&
@@ -425,6 +486,7 @@ class TransformCropView @JvmOverloads constructor(
         } else {
             matrixValues.copyOf()
         }
+        val rotatedExportValues = CropTransformSdk.multiplyMatrix(exportValues, displayValues)
 
         // screenMatrix 杈撳叆鏄?content NDC锛岃緭鍑烘槸 view 鍍忕礌锛?
         // 杩欓噷鎹㈢畻涓?content-relative NDC锛孲DK 鍐嶆寜瑙嗛瀹介珮姣斿仛 letterbox銆?
@@ -435,15 +497,15 @@ class TransformCropView @JvmOverloads constructor(
         val leftTerm = 1f + 2f * contentLeft / contentWidth
         val topTerm = 1f + 2f * contentTop / contentHeight
         ndcMatrix.fill(0f)
-        ndcMatrix[0] = sx * exportValues[0] - leftTerm * exportValues[6]
-        ndcMatrix[4] = sx * exportValues[1] - leftTerm * exportValues[7]
-        ndcMatrix[12] = sx * exportValues[2] - leftTerm * exportValues[8]
-        ndcMatrix[1] = sy * exportValues[3] + topTerm * exportValues[6]
-        ndcMatrix[5] = sy * exportValues[4] + topTerm * exportValues[7]
-        ndcMatrix[13] = topTerm * exportValues[8] + sy * exportValues[5]
-        ndcMatrix[3] = exportValues[6]
-        ndcMatrix[7] = exportValues[7]
-        ndcMatrix[15] = exportValues[8]
+        ndcMatrix[0] = sx * rotatedExportValues[0] - leftTerm * rotatedExportValues[6]
+        ndcMatrix[4] = sx * rotatedExportValues[1] - leftTerm * rotatedExportValues[7]
+        ndcMatrix[12] = sx * rotatedExportValues[2] - leftTerm * rotatedExportValues[8]
+        ndcMatrix[1] = sy * rotatedExportValues[3] + topTerm * rotatedExportValues[6]
+        ndcMatrix[5] = sy * rotatedExportValues[4] + topTerm * rotatedExportValues[7]
+        ndcMatrix[13] = topTerm * rotatedExportValues[8] + sy * rotatedExportValues[5]
+        ndcMatrix[3] = rotatedExportValues[6]
+        ndcMatrix[7] = rotatedExportValues[7]
+        ndcMatrix[15] = rotatedExportValues[8]
 
         onMatrixChanged?.invoke(ndcMatrix.copyOf())
 
@@ -461,15 +523,36 @@ class TransformCropView @JvmOverloads constructor(
         pv[7] = matrixValues[7]
         pv[10] = 1f
         pv[15] = matrixValues[8]
+        if (displayRotation != 0f || displayScale != 1f) {
+            val rad = Math.toRadians(displayRotation.toDouble())
+            val c = kotlin.math.cos(rad).toFloat() * displayScale
+            val sn = kotlin.math.sin(rad).toFloat() * displayScale
+            val rot = floatArrayOf(
+                c, sn, 0f, 0f,
+                -sn, c, 0f, 0f,
+                0f, 0f, 1f, 0f,
+                0f, 0f, 0f, 1f,
+            )
+            val out = FloatArray(16)
+            for (col in 0 until 4) for (row in 0 until 4) {
+                var sum = 0f
+                for (k in 0 until 4) sum += rot[k * 4 + row] * pv[col * 4 + k]
+                out[col * 4 + row] = sum
+            }
+            out.copyInto(pv)
+        }
+        pv[10] = 1f
+        pv[15] = matrixValues[8]
         onPreviewMatrixChanged?.invoke(pv)
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (!initialized) return
+        canvas.save()
+        canvas.concat(displayMatrix())
         drawCropMask(canvas)
 
-        canvas.save()
 
         if (cropGestureActive) {
             val dim = 0x66000000
@@ -519,10 +602,11 @@ class TransformCropView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 pinchGestureActive = false
-                lastX = event.x
-                lastY = event.y
+                val p = toBase(event.x, event.y)
+                lastX = p[0]
+                lastY = p[1]
                 gestureStartScale = currentScale()
-                activeHandle = findHandle(event.x, event.y)
+                activeHandle = findHandle(p[0], p[1])
                 mode = if (activeHandle >= 0) Mode.CROP else Mode.TRANSFORM
                 if (mode == Mode.CROP) {
                     cropGestureActive = true
@@ -548,10 +632,12 @@ class TransformCropView @JvmOverloads constructor(
                 if (mode == Mode.CROP) {
                     // 拖动裁剪框时不移动纹理，避免纹理和裁剪框错位；
                     // 抬手后统一按选中区域等比缩放到预览中心。
-                    moveCrop(event.x, event.y)
+                    val p = toBase(event.x, event.y)
+                    moveCrop(p[0], p[1])
                 } else if (event.pointerCount >= 2) {
-                    val focusX = focusX(event)
-                    val focusY = focusY(event)
+                    val focus = toBase(focusX(event), focusY(event))
+                    val focusX = focus[0]
+                    val focusY = focus[1]
                     val distance = distance(event)
                     if (lastDistance > 0f) {
                         val rawFactor = distance / lastDistance
