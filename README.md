@@ -1,104 +1,71 @@
-# VideoPreview（音画同步版）
+# 视频预览 + 音频同步（AudioTrack 主时钟）
 
 > 分支：`video+audio+preview`  
-> 模块：只有 `app`；音画同步代码全部在 `app/src/main` 下。  
-> 每个功能分支都只改 `app`，不新增模块。
+> 工程形态：单模块 app；视频解码 + 音频解码 + AudioTrack
 
-一个用底层链路实现的有声视频预览 Demo：
+在视频预览基础上加入音频轨、AudioTrack 流式播放，以音频播放头作为主时钟做音画同步。不含导出。
 
-```
-Photo Picker 选视频
-      ↓ content:// URI
-MediaExtractor（视频轨 + 音频轨）
-      ↓
-MediaCodec（视频解码 → Surface ①）  MediaCodec（音频解码 → PCM）
-      ↓                                   ↓
-SurfaceTexture → ES3 + VAO 绘制        AudioTrack
-      ↓                                   ↓
-Surface ② → SurfaceFlinger             扬声器
-      ↓
-屏幕
-```
+## 1. 工程结构
 
-音画同步：
-
-- 以 `AudioTrack.playbackHeadPosition` 作为主时钟；
-- 视频帧的 PTS 等到音频播放头到达后再 `releaseOutputBuffer`；
-- 音频循环时 `generation + 1`，视频检测到后 `seek 0`；
-- 没有音频轨时回退系统墙钟 PTS 节流；
-- 暂停/恢复同时作用于 `AudioTrack` 和视频解码线程。
-
-## 功能
-
-- Photo Picker 选视频，无需存储权限；
-- 视频：硬解优先、ES3 + VAO、原始比例完整居中，不裁剪不拉伸；
-- 音频：AAC/MP3/Opus 等，`AudioTrack` 流式播放；
-- 音画同步：音频主时钟；
-- 播放/暂停、循环开/关、重播；
-- 顶部信息条显示视频与音频信息。
-
-## 工程结构
-
-```
+```text
 VideoPreview
-├── settings.gradle.kts          # 只有 :app
+├── settings.gradle.kts
 ├── build.gradle.kts
-├── gradle.properties
-└── app
-    ├── build.gradle.kts         # applicationId com.transsion.videopreview
-    └── src/main
-        ├── AndroidManifest.xml
-        ├── java/com/transsion/videopreview
-        │   ├── MainActivity.kt
-        │   ├── PreviewActivity.kt
-        │   ├── PreviewPipeline.kt
-        │   ├── gl/EglCore.kt
-        │   ├── gl/TextureRenderer.kt
-        │   └── media
-        │       ├── AudioInfo.kt
-        │       ├── AudioPlayer.kt
-        │       ├── PlaybackClock.kt
-        │       ├── VideoDecoder.kt
-        │       └── VideoInfo.kt
-        └── res
-            ├── layout/activity_main.xml
-            ├── layout/activity_preview.xml
-            └── values/{strings,colors,themes}.xml
+└── app/src/main
+    ├── java/com/transsion/videopreview
+    │   ├── MainActivity.kt
+    │   ├── PreviewActivity.kt
+    │   ├── PreviewPipeline.kt
+    │   ├── gl/EglCore.kt
+    │   ├── gl/TextureRenderer.kt
+    │   └── media
+    │       ├── AudioInfo.kt
+    │       ├── AudioPlayer.kt
+    │       ├── PlaybackClock.kt
+    │       ├── VideoDecoder.kt
+    │       └── VideoInfo.kt
+    └── res
 ```
 
-## 构建
+## 2. 业务流程图
+
+```mermaid
+flowchart LR
+    A[Photo Picker] --> B[MediaExtractor]
+    B --> C[视频解码]
+    B --> D[音频解码]
+    C --> E[SurfaceTexture -> Renderer]
+    D --> F[AudioTrack]
+    F --> G[音频主时钟]
+    G --> E
+    E --> H[SurfaceView]
+```
+
+## 3. 核心模块
+
+| 模块 | 职责 |
+|---|---|
+| PreviewPipeline | 视频/音频/GL 生命周期编排 |
+| VideoDecoder | 解码并按音频时钟释放帧 |
+| AudioPlayer | AudioTrack 播放与播放头 |
+| PlaybackClock | 音画同步时钟 |
+
+## 4. 输入输出
+
+| 阶段 | 输入 | 输出 |
+|---|---|---|
+| 导入 | 视频 URI | 视频/音频轨 |
+| 视频解码 | 视频轨 | 解码帧 |
+| 音频解码 | 音频轨 | PCM |
+| 同步渲染 | PCM 播放头 + 视频 PTS | 同步画面 |
+
+## 5. 构建与运行
 
 ```powershell
 cd E:\VideoPreview
-& "C:\Users\yang.guo\.gradle\wrapper\dists\gradle-8.2-bin\bbg7u40eoinfdyxsxr3z4i7ta\gradle-8.2\bin\gradle.bat" :app:assembleDebug --no-daemon --console=plain
+.\gradlew.bat :app:assembleDebug --console=plain
 ```
 
-产物：
+## 6. 边界
 
-```
-app\build\outputs\apk\debug\app-debug.apk
-```
-
-安装：
-
-```powershell
-& "C:\Program Files\ADB\adb.exe" install -r -t `
-  app\build\outputs\apk\debug\app-debug.apk
-```
-
-## 线程
-
-| 线程 | 负责 |
-|---|---|
-| 主线程 | UI、按钮、Surface 生命周期 |
-| `VideoPreviewRender` | EGL/GL、`updateTexImage`、`drawFrame`、`swapBuffers` |
-| `VideoDecoder` | 视频 dequeue/queue、等音频时钟 |
-| `AudioPlayer` | 音频 dequeue/queue、`AudioTrack.write` |
-
-## 已知边界
-
-- 没有音频焦点/ ducking 处理；
-- 没有精确的音频时钟漂移校正；
-- 音频输出格式变化只记录日志；
-- 没有进度条/手势 seek；
-- 4K 软解可能低于实时帧率。
+无导出；无音频焦点/ducking；无精确音频时钟漂移校正。
