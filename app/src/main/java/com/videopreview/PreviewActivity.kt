@@ -29,7 +29,7 @@ import com.videopreview.sdk.preview.VideoPreviewView
 import com.videopreview.sdk.thumbnail.DefaultThumbnailEngine
 import com.videopreview.sdk.thumbnail.ThumbnailRequest
 import com.videopreview.ui.ThumbnailTrackView
-import com.videopreview.ui.TransformCropView
+import com.videopreview.crop.TransformCropView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale

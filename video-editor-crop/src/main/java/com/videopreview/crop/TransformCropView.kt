@@ -1,4 +1,4 @@
-package com.videopreview.ui
+package com.videopreview.crop
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
@@ -11,12 +11,10 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.util.AttributeSet
-import android.util.Log
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.animation.DecelerateInterpolator
-import com.videopreview.sdk.crop.CropTransformSdk
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -512,7 +510,6 @@ class TransformCropView @JvmOverloads constructor(
                 lastY = event.y
                 gestureStartScale = currentScale()
                 activeHandle = findHandle(event.x, event.y)
-                Log.d("CropGesture", "down handle=$activeHandle x=${event.x} y=${event.y}")
                 mode = if (activeHandle >= 0) Mode.CROP else Mode.TRANSFORM
                 if (mode == Mode.CROP) {
                     cropGestureActive = true
@@ -548,10 +545,6 @@ class TransformCropView @JvmOverloads constructor(
                         val current = currentScale()
                         val minFactor = (baseScale / current).coerceAtLeast(0.0001f)
                         val factor = rawFactor.coerceAtLeast(minFactor)
-                        Log.d(
-                            "PinchDbg",
-                            "current=$current base=$baseScale raw=$rawFactor min=$minFactor applied=$factor",
-                        )
                         screenMatrix.postScale(factor, factor, focusX, focusY)
                     }
                     lastDistance = distance
@@ -559,7 +552,6 @@ class TransformCropView @JvmOverloads constructor(
                     val dx = event.x - lastX
                     val dy = event.y - lastY
                     screenMatrix.postTranslate(dx, dy)
-                    Log.d("PanDbg", "pan dx=$dx dy=$dy")
                     lastX = event.x
                     lastY = event.y
                 }
@@ -742,10 +734,6 @@ class TransformCropView @JvmOverloads constructor(
         if (width <= 0f || height <= 0f) return
 
         val currentScale = currentScale()
-        Log.d(
-            "CropGesture",
-            "settle vx=$velocityX vy=$velocityY scale=$currentScale bounds=$currentBounds crop=$cropRect",
-        )
 
         // 参考 CropView.bounceBackToValidPosition：
         // 1) 保证图片至少回到基准大小，并且覆盖裁剪框；
@@ -880,7 +868,6 @@ class TransformCropView @JvmOverloads constructor(
     }
 
     private fun moveCrop(x: Float, y: Float) {
-        Log.d("CropGesture", "move handle=$activeHandle x=$x y=$y crop=$cropRect")
         val b = cropBoundsAtDragStart
         val leftBound = if (b.isEmpty) contentLeft else b.left
         val rightBound = if (b.isEmpty) contentLeft + contentWidth else b.right
@@ -911,7 +898,6 @@ class TransformCropView @JvmOverloads constructor(
             7 -> cropRect.bottom = safeY.coerceAtLeast(cropRect.top + MIN_CROP_SIZE)
         }
         clampCropToBounds(leftBound, topBound, rightBound, bottomBound)
-        Log.d("CropBounds", "moved crop=$cropRect bounds=($leftBound,$topBound,$rightBound,$bottomBound)")
         invalidate()
     }
 

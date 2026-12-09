@@ -1,4 +1,4 @@
-package com.videopreview.sdk.crop
+package com.videopreview.crop
 
 import org.junit.Assert.assertEquals
 import org.junit.Test

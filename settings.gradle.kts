@@ -9,3 +9,4 @@ dependencyResolutionManagement {
 rootProject.name = "VideoPreview"
 include(":app")
 include(":video-editor-sdk")
+include(":video-editor-crop")

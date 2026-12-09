@@ -1,4 +1,4 @@
-package com.videopreview.sdk.crop
+package com.videopreview.crop
 
 /**
  * 裁剪矩阵服务。

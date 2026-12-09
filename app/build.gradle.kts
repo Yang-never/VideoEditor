@@ -42,6 +42,7 @@ android {
 
 dependencies {
     implementation(project(":video-editor-sdk"))
+    implementation(project(":video-editor-crop"))
     // 依赖刻意压到最少：PickVisualMedia 需要 activity >= 1.7，这里用 1.8.2
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.appcompat:appcompat:1.6.1")
