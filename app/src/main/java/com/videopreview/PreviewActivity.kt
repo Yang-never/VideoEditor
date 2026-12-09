@@ -179,7 +179,7 @@ class PreviewActivity : AppCompatActivity() {
         transformView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             applyTransformSize()
         }
-        rotateButton.isEnabled = false
+        rotateButton.isEnabled = true
         mirrorButton.isEnabled = false
         rotateButton.setOnClickListener { transformView.animateRotation90() }
         resetTransformButton.setOnClickListener { transformView.reset() }

@@ -317,14 +317,7 @@ class TransformCropView @JvmOverloads constructor(
             bounds[0], bounds[1], bounds[2], bounds[3],
             viewWidth / 2f, viewHeight / 2f, targetRotation,
         )
-        val targetScale = if (targetRotation == 0f) {
-            1f
-        } else {
-            min(
-                viewWidth / (rotated[2] - rotated[0]).coerceAtLeast(1f),
-                viewHeight / (rotated[3] - rotated[1]).coerceAtLeast(1f),
-            ).coerceAtMost(1f)
-        }
+        val targetScale = 1f
         val fromRotation = displayRotation
         val fromScale = displayScale
         displayAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
