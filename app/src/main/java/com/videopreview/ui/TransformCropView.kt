@@ -296,6 +296,33 @@ class TransformCropView @JvmOverloads constructor(
     }
 
     /**
+     * 裁剪框显示在屏幕上是未镜像的；纹理经过镜像后，框内实际对应的
+     * 基础纹理区域是 D^-1 * M * D * cropRect。
+     *
+     * 提交裁剪和导出都必须用这个区域，否则镜像后拖动裁剪框会选中
+     * 相反方向的内容，居中也会反方向。
+     */
+    private fun selectionCropRect(): RectF {
+        val result = RectF(cropRect)
+        if (!mirrorFlipped) return result
+        val display = displayMatrix()
+        val inverse = Matrix()
+        if (!display.invert(inverse)) return result
+        val temp = Matrix()
+        temp.setConcat(inverse, mirrorScreenMatrix())
+        val toBase = Matrix()
+        toBase.setConcat(temp, display)
+        toBase.mapRect(result)
+        Log.d(
+            "CropMirrorMap",
+            "crop=(${cropRect.left},${cropRect.top},${cropRect.right},${cropRect.bottom}) " +
+                "selection=(${result.left},${result.top},${result.right},${result.bottom}) " +
+                "rot=$textureRotation mirror=$mirrorFlipped",
+        )
+        return result
+    }
+
+    /**
      * 把屏幕像素空间的 3x3 后置矩阵转换成 NDC 4x4。
      * NDC: x = 2x/W - 1, y = 1 - 2y/H。
      */
@@ -577,9 +604,10 @@ class TransformCropView @JvmOverloads constructor(
         // buildCropScreenMatrix 拉伸到完整输出，再乘一次缩放会在四周留下黑边。
         val exportRotationValues = FloatArray(9)
         displayMatrix(1f).getValues(exportRotationValues)
+        val exportCrop = selectionCropRect()
         val exportValues = if (
-            cropRect.width() > 1f &&
-            cropRect.height() > 1f &&
+            exportCrop.width() > 1f &&
+            exportCrop.height() > 1f &&
             contentWidth > 1f &&
             contentHeight > 1f
         ) {
@@ -589,10 +617,10 @@ class TransformCropView @JvmOverloads constructor(
                 contentTop = contentTop,
                 contentWidth = contentWidth,
                 contentHeight = contentHeight,
-                cropLeft = cropRect.left,
-                cropTop = cropRect.top,
-                cropRight = cropRect.right,
-                cropBottom = cropRect.bottom,
+                cropLeft = exportCrop.left,
+                cropTop = exportCrop.top,
+                cropRight = exportCrop.right,
+                cropBottom = exportCrop.bottom,
             )
         } else {
             matrixValues.copyOf()
@@ -641,7 +669,9 @@ class TransformCropView @JvmOverloads constructor(
         Log.i(
             "MirrorExport",
             "mirrored=$mirrorFlipped crop=(${cropRect.left},${cropRect.top}," +
-                "${cropRect.right},${cropRect.bottom}) ndc=${ndcMatrix.joinToString()}",
+                "${cropRect.right},${cropRect.bottom}) " +
+                "selection=(${exportCrop.left},${exportCrop.top}," +
+                "${exportCrop.right},${exportCrop.bottom}) ndc=${ndcMatrix.joinToString()}",
         )
         onMatrixChanged?.invoke(ndcMatrix.copyOf())
 
@@ -919,18 +949,27 @@ class TransformCropView @JvmOverloads constructor(
         // 与 CSDN CropView.animateCropToCenter 对齐：
         // 拖动期间纹理不变；抬手后纹理等比缩放，并把裁剪框内容移动到预览中心。
         if (cropRect.width() <= 1f || cropRect.height() <= 1f) return
+        // 镜像后屏幕裁剪框对应的基础纹理区域不是 cropRect 本身；
+        // 居中必须围绕 selection 的中心，否则会朝相反方向回弹。
+        val selection = selectionCropRect()
         val k = min(
-            contentWidth / cropRect.width(),
-            contentHeight / cropRect.height(),
+            contentWidth / selection.width(),
+            contentHeight / selection.height(),
         )
         val targetScaleMatrix = Matrix(screenMatrix)
-        targetScaleMatrix.postScale(k, k, cropRect.centerX(), cropRect.centerY())
+        targetScaleMatrix.postScale(k, k, selection.centerX(), selection.centerY())
         targetScaleMatrix.postTranslate(
-            viewWidth / 2f - cropRect.centerX(),
-            viewHeight / 2f - cropRect.centerY(),
+            viewWidth / 2f - selection.centerX(),
+            viewHeight / 2f - selection.centerY(),
         )
-        val targetCropWidth = cropRect.width() * k
-        val targetCropHeight = cropRect.height() * k
+        val targetCropWidth = selection.width() * k
+        val targetCropHeight = selection.height() * k
+        Log.i(
+            "CropCommit",
+            "mirror=$mirrorFlipped crop=(${cropRect.left},${cropRect.top}," +
+                "${cropRect.right},${cropRect.bottom}) selection=(${selection.left}," +
+                "${selection.top},${selection.right},${selection.bottom}) k=$k",
+        )
         val targetCrop = RectF(
             viewWidth / 2f - targetCropWidth / 2f,
             viewHeight / 2f - targetCropHeight / 2f,
