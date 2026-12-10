@@ -9,6 +9,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.util.AttributeSet
 import com.videopreview.crop.CropTransformSdk
@@ -62,9 +63,13 @@ class TransformCropView @JvmOverloads constructor(
         strokeWidth = 3f
         color = Color.WHITE
     }
-    private val dimPaint = Paint().apply {
-        color = 0x99000000.toInt()
+    private val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x66000000
     }
+    private val maskPath = Path()
+    private val cropPath = Path()
+    private val cropCornerPoints = FloatArray(8)
+    private var lastMaskLog = ""
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = Color.WHITE
@@ -110,7 +115,6 @@ class TransformCropView @JvmOverloads constructor(
     private var initialStateContentHeight = 0f
     private val preRotationMatrix = Matrix()
     private val preRotationCropRect = RectF()
-    private var cropGestureActive = false
     private val cropPreviewBase = Matrix()
     private val cropPreviewStartRect = RectF()
     private val gestureStartMatrix = Matrix()
@@ -582,12 +586,53 @@ class TransformCropView @JvmOverloads constructor(
         onPreviewPostTransformChanged?.invoke(null)
     }
 
-    private fun drawCropMask(canvas: Canvas, rect: RectF) {
-        val paint = Paint().apply { color = 0x66000000 }
-        canvas.drawRect(0f, 0f, rect.left, viewHeight.toFloat(), paint)
-        canvas.drawRect(rect.right, 0f, viewWidth.toFloat(), viewHeight.toFloat(), paint)
-        canvas.drawRect(rect.left, 0f, rect.right, rect.top, paint)
-        canvas.drawRect(rect.left, rect.bottom, rect.right, viewHeight.toFloat(), paint)
+    /**
+ * 遮罩 = 整个预览区 - 裁剪框旋转后的精确四边形。
+ *
+ * 不能用 mapRect 的轴对齐包围盒当洞：裁剪框旋转后包围盒会比框大，
+ * 框外四个角就会漏出纹理。这里直接映射四个角，再用 EVEN_ODD 填充，
+ * 旋转、镜像、裁剪框贴边时都能覆盖整个预览区。
+ */
+    private fun drawCropMask(canvas: Canvas) {
+        cropCornerPoints[0] = cropRect.left
+        cropCornerPoints[1] = cropRect.top
+        cropCornerPoints[2] = cropRect.right
+        cropCornerPoints[3] = cropRect.top
+        cropCornerPoints[4] = cropRect.right
+        cropCornerPoints[5] = cropRect.bottom
+        cropCornerPoints[6] = cropRect.left
+        cropCornerPoints[7] = cropRect.bottom
+        displayMatrix().mapPoints(cropCornerPoints)
+
+        cropPath.reset()
+        cropPath.moveTo(cropCornerPoints[0], cropCornerPoints[1])
+        cropPath.lineTo(cropCornerPoints[2], cropCornerPoints[3])
+        cropPath.lineTo(cropCornerPoints[4], cropCornerPoints[5])
+        cropPath.lineTo(cropCornerPoints[6], cropCornerPoints[7])
+        cropPath.close()
+
+        maskPath.reset()
+        maskPath.fillType = Path.FillType.EVEN_ODD
+        maskPath.addRect(
+            0f,
+            0f,
+            viewWidth.toFloat(),
+            viewHeight.toFloat(),
+            Path.Direction.CW,
+        )
+        maskPath.addPath(cropPath)
+        canvas.drawPath(maskPath, maskPaint)
+
+        val signature = cropCornerPoints.joinToString()
+        if (signature != lastMaskLog) {
+            lastMaskLog = signature
+            Log.d(
+                "CropMask",
+                "view=(${viewWidth}x$viewHeight) crop=(${cropRect.left},${cropRect.top}," +
+                    "${cropRect.right},${cropRect.bottom}) display=$signature " +
+                    "rot=$textureRotation mirror=$mirrorFlipped",
+            )
+        }
     }
 
     private fun emitMatrix() {
@@ -726,21 +771,10 @@ class TransformCropView @JvmOverloads constructor(
         super.onDraw(canvas)
         if (!initialized) return
         if (!cropFrameVisible) return
-        val displayCrop = RectF(cropRect)
-        displayMatrix().mapRect(displayCrop)
-        drawCropMask(canvas, displayCrop)
+        drawCropMask(canvas)
         canvas.save()
         canvas.concat(displayMatrix())
 
-
-        if (cropGestureActive) {
-            val dim = 0x66000000
-            dimPaint.color = dim
-            canvas.drawRect(0f, 0f, cropRect.left, viewHeight.toFloat(), dimPaint)
-            canvas.drawRect(cropRect.right, 0f, viewWidth.toFloat(), viewHeight.toFloat(), dimPaint)
-            canvas.drawRect(cropRect.left, 0f, cropRect.right, cropRect.top, dimPaint)
-            canvas.drawRect(cropRect.left, cropRect.bottom, cropRect.right, viewHeight.toFloat(), dimPaint)
-        }
         // 逻辑裁剪框保持与视频纹理边缘重合；只把描边画在边缘内侧，避免被 View 裁掉。
         val strokeInset = cropPaint.strokeWidth / 2f
         canvas.drawRect(
@@ -791,7 +825,6 @@ class TransformCropView @JvmOverloads constructor(
                 activeHandle = findHandle(p[0], p[1])
                 mode = if (activeHandle >= 0) Mode.CROP else Mode.TRANSFORM
                 if (mode == Mode.CROP) {
-                    cropGestureActive = true
                     cropPreviewBase.set(screenMatrix)
                     cropPreviewStartRect.set(cropRect)
                     val b = contentBounds(screenMatrix)
@@ -891,7 +924,6 @@ class TransformCropView @JvmOverloads constructor(
                 mode = Mode.NONE
                 activeHandle = -1
                 if (wasCrop) {
-                    cropGestureActive = false
                     commitCropPreview()
                 } else {
                     settle(vx, vy)
@@ -902,7 +934,6 @@ class TransformCropView @JvmOverloads constructor(
 
             MotionEvent.ACTION_CANCEL -> {
                 if (mode == Mode.CROP) {
-                    cropGestureActive = false
                     screenMatrix.set(cropPreviewBase)
                     cropRect.set(cropPreviewStartRect)
                     emitMatrix()

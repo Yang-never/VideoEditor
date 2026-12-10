@@ -193,3 +193,16 @@ preview = postTransform * TextureRenderer.rotation * screenMatrix
 - 提交裁剪围绕该基础区域中心缩放/平移，避免回弹到反方向内容。
 
 因此旋转、裁剪、镜像可以独立组合，导出始终以裁剪框内容为准。
+
+## 11. 裁剪遮罩
+
+遮罩不使用 `mapRect` 的轴对齐包围盒，而是：
+
+```text
+遮罩 = 整个预览区 Path
+     - displayMatrix 映射后的裁剪框四角 Path
+```
+
+使用 `EVEN_ODD` 一次填充，保证旋转、镜像、裁剪框贴边时，
+裁剪框之外的整个预览区都只覆盖一层透明遮罩。
+拖动裁剪框时不再额外叠加第二层 dim。
