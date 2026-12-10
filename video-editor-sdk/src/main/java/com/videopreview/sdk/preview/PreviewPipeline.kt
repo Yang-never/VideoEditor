@@ -75,6 +75,14 @@ class PreviewPipeline(
     @Volatile
     private var isLooping = true
     private var transformMatrix: FloatArray? = null
+    private var postTransformMatrix: FloatArray? = null
+    private val applyPostTransform = Runnable {
+        textureRenderer?.setPostTransform(postTransformMatrix)
+        val surface = windowEglSurface
+        if (surface != null && surface != EGL14.EGL_NO_SURFACE) {
+            runCatching { textureRenderer?.redrawLastFrame(surface) }
+        }
+    }
     private val applyTransform = Runnable {
         textureRenderer?.setTransform(transformMatrix)
         // 暂停时没有新解码帧，必须主动重绘，否则旋转/镜像/裁剪不会立即生效。
@@ -130,6 +138,13 @@ class PreviewPipeline(
         transformMatrix = matrix?.copyOf()
         renderHandler.removeCallbacks(applyTransform)
         renderHandler.post(applyTransform)
+    }
+
+    /** 预览后置 NDC 变换（镜像透视）；同样只保留最新一帧。 */
+    fun setPostTransform(matrix: FloatArray?) {
+        postTransformMatrix = matrix?.copyOf()
+        renderHandler.removeCallbacks(applyPostTransform)
+        renderHandler.post(applyPostTransform)
     }
 
     fun seekTo(positionUs: Long) {
@@ -221,6 +236,7 @@ class PreviewPipeline(
 
             val renderer = TextureRenderer(core, fillViewport = true, rotateGeometry = true)
             renderer.setTransform(transformMatrix)
+            renderer.setPostTransform(postTransformMatrix)
             renderer.surfaceTexture?.setOnFrameAvailableListener(this, renderHandler)
             textureRenderer = renderer
 

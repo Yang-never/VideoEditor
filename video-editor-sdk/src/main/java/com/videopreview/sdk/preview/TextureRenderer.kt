@@ -118,6 +118,15 @@ class TextureRenderer(
     private val textureMatrix = FloatArray(16)
     private var transformMatrix: FloatArray? = null
 
+    /**
+     * 预览专用后置变换（NDC clip space）。
+     *
+     * 它在几何旋转之后应用，用于镜像翻转的透视动画：
+     * final = postTransform * rotation * transform。
+     * 导出不设置该矩阵，避免把预览的镜像透视带入编码。
+     */
+    private var postTransform: FloatArray? = null
+
     private var videoWidth = 0
     private var videoHeight = 0
     private var rotationSteps = 0
@@ -168,6 +177,15 @@ class TextureRenderer(
             throw IllegalArgumentException("transform matrix must be 16 floats")
         }
         transformMatrix = matrix?.copyOf()
+    }
+
+    /** 预览后置 NDC 变换；null 表示不做镜像/透视。 */
+    fun setPostTransform(matrix: FloatArray?) {
+        if (matrix != null && matrix.size != 16) {
+            throw IllegalArgumentException("post transform matrix must be 16 floats")
+        }
+        postTransform = matrix?.copyOf()
+        Log.i(TAG, "后置变换：${postTransform?.joinToString() ?: "null"}")
     }
 
     /** 容器里的旋转角，只取 0/90/180/270。 */
@@ -420,10 +438,15 @@ class TextureRenderer(
             0f, 0f, 1f, 0f,
             0f, 0f, 0f, 1f,
         )
+        return multiply4(rot, source)
+    }
+
+    /** 4x4 列主序矩阵乘法：result = left * right。 */
+    private fun multiply4(left: FloatArray, right: FloatArray): FloatArray {
         val out = FloatArray(16)
         for (col in 0 until 4) for (row in 0 until 4) {
             var sum = 0f
-            for (k in 0 until 4) sum += rot[k * 4 + row] * source[col * 4 + k]
+            for (k in 0 until 4) sum += left[k * 4 + row] * right[col * 4 + k]
             out[col * 4 + row] = sum
         }
         return out
@@ -437,7 +460,7 @@ class TextureRenderer(
         GLES30.glUniform1i(textureLocation, 0)
 
         GLES30.glUniformMatrix4fv(textureMatrixLocation, 1, false, textureMatrix, 0)
-        val finalTransform = if (rotateGeometry && !textureMatrixHasRotation && rotationSteps != 0) {
+        val rotatedTransform = if (rotateGeometry && !textureMatrixHasRotation && rotationSteps != 0) {
             rotateTransform(
                 transform ?: IDENTITY_MATRIX,
                 rotationSteps,
@@ -448,6 +471,8 @@ class TextureRenderer(
         } else {
             transform ?: IDENTITY_MATRIX
         }
+        val finalTransform = postTransform?.let { multiply4(it, rotatedTransform) }
+            ?: rotatedTransform
         GLES30.glUniformMatrix4fv(
             transformLocation,
             1,

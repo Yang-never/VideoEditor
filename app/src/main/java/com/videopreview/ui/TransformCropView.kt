@@ -16,6 +16,7 @@ import android.util.Log
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -47,6 +48,7 @@ class TransformCropView @JvmOverloads constructor(
 
     var onMatrixChanged: ((FloatArray) -> Unit)? = null
     var onPreviewMatrixChanged: ((FloatArray) -> Unit)? = null
+    var onPreviewPostTransformChanged: ((FloatArray?) -> Unit)? = null
     var onExportSizeChanged: ((Int, Int) -> Unit)? = null
     var onOrientationChanged: ((Boolean) -> Unit)? = null
 
@@ -99,6 +101,7 @@ class TransformCropView @JvmOverloads constructor(
     private var textureRotation = 0f
     private var textureRotationScale = 1f
     private var cropFrameVisible = true
+    private var mirrorFlipped = false
     private val initialStateMatrix = FloatArray(9)
     private val initialStateCrop = RectF()
     private var initialStateContentLeft = 0f
@@ -227,16 +230,29 @@ class TransformCropView @JvmOverloads constructor(
         invalidate()
     }
 
+    /**
+     * 水平镜像翻转。
+     *
+     * 裁剪框保持不动；纹理在裁剪框内做 Camera.rotateY 透视翻转，
+     * 近端放大、远端缩小。镜像矩阵作为预览后置变换，不写进 screenMatrix，
+     * 因此旋转、拖动裁剪框、导出尺寸都与镜像解耦。
+     */
     fun mirrorHorizontal() {
         if (!initialized) return
         cancelMotion()
-        animationBase.set(screenMatrix)
-        val cx = contentLeft + contentWidth / 2f
-        val cy = contentTop + contentHeight / 2f
+        val cx = viewWidth / 2f
+        val cy = viewHeight / 2f
+        val currentMirror = if (mirrorFlipped) mirrorScreenMatrix() else Matrix()
         val camera = Camera()
+        var cancelled = false
+        Log.i(
+            "MirrorFlip",
+            "start mirrored=$mirrorFlipped view=(${viewWidth}x$viewHeight) " +
+                "crop=(${cropRect.left},${cropRect.top},${cropRect.right},${cropRect.bottom})",
+        )
         motionAnimator = ValueAnimator.ofFloat(0f, 180f).apply {
             duration = 420L
-            interpolator = DecelerateInterpolator()
+            interpolator = AccelerateDecelerateInterpolator()
             addUpdateListener { animator ->
                 val angle = animator.animatedValue as Float
                 camera.save()
@@ -247,28 +263,89 @@ class TransformCropView @JvmOverloads constructor(
                 cameraMatrix.preTranslate(-cx, -cy)
                 cameraMatrix.postTranslate(cx, cy)
 
-                screenMatrix.set(animationBase)
-                screenMatrix.postConcat(cameraMatrix)
-                emitMatrix()
-                invalidate()
+                // 先应用本次翻转，再叠加当前已经存在的镜像，保证连续点击不跳变。
+                val post = Matrix()
+                post.setConcat(cameraMatrix, currentMirror)
+                emitPreviewPost(post)
             }
             addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationCancel(animation: Animator) {
+                    cancelled = true
+                }
+
                 override fun onAnimationEnd(animation: Animator) {
-                    screenMatrix.set(animationBase)
-                    screenMatrix.postScale(-1f, 1f, cx, cy)
-                    centerContentInView()
-                    fitCropToVisibleContent()
+                    if (cancelled) return
+                    mirrorFlipped = !mirrorFlipped
+                    emitPreviewPost(if (mirrorFlipped) mirrorScreenMatrix() else null)
+                    // 导出只翻转最终 NDC 的 x，不改变裁剪框、宽高比和分辨率。
                     emitMatrix()
                     invalidate()
+                    Log.i(
+                        "MirrorFlip",
+                        "end mirrored=$mirrorFlipped crop=(${cropRect.left},${cropRect.top}," +
+                            "${cropRect.right},${cropRect.bottom})",
+                    )
                 }
             })
             start()
         }
     }
 
+    private fun mirrorScreenMatrix(): Matrix = Matrix().apply {
+        setScale(-1f, 1f, viewWidth / 2f, viewHeight / 2f)
+    }
+
+    /**
+     * 把屏幕像素空间的 3x3 后置矩阵转换成 NDC 4x4。
+     * NDC: x = 2x/W - 1, y = 1 - 2y/H。
+     */
+    private fun emitPreviewPost(screen: Matrix?) {
+        if (viewWidth <= 0 || viewHeight <= 0) return
+        val ndc = if (screen == null) {
+            null
+        } else {
+            val toNdc = Matrix().apply {
+                setValues(
+                    floatArrayOf(
+                        2f / viewWidth, 0f, -1f,
+                        0f, -2f / viewHeight, 1f,
+                        0f, 0f, 1f,
+                    )
+                )
+            }
+            val fromNdc = Matrix()
+            if (!toNdc.invert(fromNdc)) return
+            val temp = Matrix()
+            temp.setConcat(toNdc, screen)
+            val combined = Matrix()
+            combined.setConcat(temp, fromNdc)
+            val v = FloatArray(9)
+            combined.getValues(v)
+            FloatArray(16).apply {
+                this[0] = v[0]
+                this[1] = v[3]
+                this[3] = v[6]
+                this[4] = v[1]
+                this[5] = v[4]
+                this[7] = v[7]
+                this[10] = 1f
+                this[12] = v[2]
+                this[13] = v[5]
+                this[15] = v[8]
+            }
+        }
+        Log.d(
+            "MirrorFlip",
+            "post=${ndc?.joinToString() ?: "null"} mirrored=$mirrorFlipped",
+        )
+        onPreviewPostTransformChanged?.invoke(ndc)
+    }
+
     private fun cancelMotion() {
         motionAnimator?.cancel()
         motionAnimator = null
+        // 取消翻转动画时回到已经提交的镜像状态，避免停在透视中间帧。
+        emitPreviewPost(if (mirrorFlipped) mirrorScreenMatrix() else null)
     }
 
     private fun fitRotatedContentToPreview() {
@@ -425,6 +502,8 @@ class TransformCropView @JvmOverloads constructor(
         displayRotation = 0f
         displayScale = 1f
         gestureStartScale = 1f
+        mirrorFlipped = false
+        onPreviewPostTransformChanged?.invoke(null)
         baseMatrix.set(screenMatrix)
         baseScale = currentScale()
         emitMatrix()
@@ -470,6 +549,10 @@ class TransformCropView @JvmOverloads constructor(
         baseMatrix.set(screenMatrix)
         baseScale = currentScale()
         orientationQuarterTurns = 0
+        motionAnimator?.cancel()
+        motionAnimator = null
+        mirrorFlipped = false
+        onPreviewPostTransformChanged?.invoke(null)
     }
 
     private fun drawCropMask(canvas: Canvas, rect: RectF) {
@@ -548,6 +631,18 @@ class TransformCropView @JvmOverloads constructor(
         ndcMatrix[7] = rotatedExportValues[7]
         ndcMatrix[15] = rotatedExportValues[8]
 
+        // 镜像只翻转最终输出的 x（围绕输出中心），不改变 cropRect、
+        // 宽高比或导出分辨率；裁剪框仍是唯一的取景依据。
+        if (mirrorFlipped) {
+            ndcMatrix[0] = -ndcMatrix[0]
+            ndcMatrix[4] = -ndcMatrix[4]
+            ndcMatrix[12] = -ndcMatrix[12]
+        }
+        Log.i(
+            "MirrorExport",
+            "mirrored=$mirrorFlipped crop=(${cropRect.left},${cropRect.top}," +
+                "${cropRect.right},${cropRect.bottom}) ndc=${ndcMatrix.joinToString()}",
+        )
         onMatrixChanged?.invoke(ndcMatrix.copyOf())
 
         // 导出尺寸按裁剪框实际覆盖的源像素计算，旋转时宽高互换。
@@ -694,16 +789,23 @@ class TransformCropView @JvmOverloads constructor(
                 } else if (event.pointerCount >= 2) {
                     val rawFocusX = focusX(event)
                     val rawFocusY = focusY(event)
+                    // 镜像后屏幕 x 的方向反转；先把焦点映射回纹理坐标，
+                    // 再围绕正确焦点缩放，否则放大会从错的位置开始。
+                    val focusDx = if (mirrorFlipped) {
+                        viewWidth / 2f - rawFocusX
+                    } else {
+                        rawFocusX - viewWidth / 2f
+                    }
                     val focusDelta = toTextureDelta(
-                        rawFocusX - viewWidth / 2f,
+                        focusDx,
                         rawFocusY - viewHeight / 2f,
                     )
-                    val focusX = viewWidth / 2f + focusDelta[0] / textureRotationScale
-                    val focusY = viewHeight / 2f + focusDelta[1] / textureRotationScale
+                    val focusX = viewWidth / 2f + focusDelta[0]
+                    val focusY = viewHeight / 2f + focusDelta[1]
                     Log.d(
                         "PinchDump",
                         "raw=($rawFocusX,$rawFocusY) local=($focusX,$focusY) " +
-                            "rot=$textureRotation scale=$textureRotationScale",
+                            "rot=$textureRotation scale=$textureRotationScale mirror=$mirrorFlipped",
                     )
                     val distance = distance(event)
                     if (lastDistance > 0f) {
@@ -715,12 +817,15 @@ class TransformCropView @JvmOverloads constructor(
                 } else {
                     val rawDx = event.x - lastScreenX
                     val rawDy = event.y - lastScreenY
-                    var dx = rawDx
-                    var dy = rawDy
-                    val local = toTextureDelta(rawDx, rawDy)
-                    dx = local[0]
-                    dy = local[1]
-                    Log.d("RotPan", "raw=($rawDx,$rawDy) local=($dx,$dy) rot=$textureRotation")
+                    // 镜像后纹理视觉 x 反向，手指右滑需要给基础矩阵反向平移。
+                    val panDx = if (mirrorFlipped) -rawDx else rawDx
+                    val local = toTextureDelta(panDx, rawDy)
+                    val dx = local[0]
+                    val dy = local[1]
+                    Log.d(
+                        "RotPan",
+                        "raw=($rawDx,$rawDy) local=($dx,$dy) rot=$textureRotation mirror=$mirrorFlipped",
+                    )
                     screenMatrix.postTranslate(dx, dy)
                     lastScreenX = event.x
                     lastScreenY = event.y

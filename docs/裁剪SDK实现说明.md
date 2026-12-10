@@ -174,3 +174,19 @@ SDK：
 接入工程不直接碰 GL；SDK 不持有裁剪框和动画状态。
 `video-editor-sdk` 不再保留空的 `com.videopreview.sdk.crop` 包，
 避免同一职责出现两个包名。
+
+## 10. 镜像翻转
+
+镜像翻转是**预览后置变换**，不修改 `screenMatrix`：
+
+```text
+preview = postTransform * TextureRenderer.rotation * screenMatrix
+```
+
+- 裁剪框、`cropRect`、`displayRotation` 不动；
+- `Camera.rotateY(0..180)` 产生近大远小透视；
+- 结束后后置矩阵固定为屏幕水平镜像；
+- 导出只对最终 NDC 的 x 取反，不改变裁剪框、宽高比和输出分辨率；
+- 拖动/双指缩放会把屏幕 x 先按镜像取反，再映射回纹理坐标。
+
+因此旋转、裁剪、镜像可以独立组合，导出始终以裁剪框内容为准。

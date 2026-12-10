@@ -1,4 +1,4 @@
-// 每个功能分支都只有 :app，功能代码全部放在 app 模块里
+// :app 负责接入与 UI；:video-editor-sdk 负责预览/导出；:video-editor-crop 是独立裁剪 SDK 依赖
 pluginManagement {
     repositories { google(); mavenCentral(); gradlePluginPortal() }
 }

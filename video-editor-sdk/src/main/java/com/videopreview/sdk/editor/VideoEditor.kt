@@ -147,6 +147,11 @@ class VideoEditor(
         previewEngine?.setRotation(degrees, scale)
     }
 
+    /** 预览后置 NDC 变换（镜像/透视），不进入导出矩阵。 */
+    fun setPreviewPostTransform(matrix: FloatArray?) {
+        previewEngine?.setPostTransform(matrix)
+    }
+
     fun setPreviewTransform(matrix: FloatArray?) {
         dispatch(EditorCommand.PreviewOnlyTransformChanged(matrix))
     }

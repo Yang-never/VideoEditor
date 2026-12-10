@@ -38,6 +38,9 @@ interface PreviewEngine {
 
     fun setTransform(matrix: FloatArray?) = Unit
 
+    /** 预览后置 NDC 变换（镜像/透视），不影响导出。 */
+    fun setPostTransform(matrix: FloatArray?) = Unit
+
     /** 预览和导出共用同一组渲染效果；默认实现忽略。 */
     fun setRenderEffects(effects: List<RenderEffect>) = Unit
 

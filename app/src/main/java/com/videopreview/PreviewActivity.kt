@@ -165,6 +165,9 @@ class PreviewActivity : AppCompatActivity() {
         transformView.onPreviewMatrixChanged = { matrix ->
             editor?.setPreviewTransform(matrix)
         }
+        transformView.onPreviewPostTransformChanged = { matrix ->
+            editor?.setPreviewPostTransform(matrix)
+        }
         transformView.onExportSizeChanged = { width, height ->
             editor?.setExportSize(width, height)
         }
@@ -179,7 +182,10 @@ class PreviewActivity : AppCompatActivity() {
             applyTransformSize()
         }
         rotateButton.isEnabled = true
-        mirrorButton.isEnabled = false
+        mirrorButton.isEnabled = true
+        mirrorButton.setOnClickListener {
+            transformView.mirrorHorizontal()
+        }
         rotateButton.setOnClickListener {
             textureRotation = (textureRotation + 90) % 360
             val m = currentMetadata
