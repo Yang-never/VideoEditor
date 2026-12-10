@@ -21,6 +21,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * 鎺ュ叆宸ョ▼鎸佹湁鐨勯瑙堝彉鎹笌瑁佸壀妗嗐€?
@@ -46,6 +47,7 @@ class TransformCropView @JvmOverloads constructor(
 
     var onMatrixChanged: ((FloatArray) -> Unit)? = null
     var onPreviewMatrixChanged: ((FloatArray) -> Unit)? = null
+    var onExportSizeChanged: ((Int, Int) -> Unit)? = null
     var onOrientationChanged: ((Boolean) -> Unit)? = null
 
     private val screenMatrix = Matrix()
@@ -81,6 +83,8 @@ class TransformCropView @JvmOverloads constructor(
     private var activeHandle = -1
     private var lastX = 0f
     private var lastY = 0f
+    private var lastScreenX = 0f
+    private var lastScreenY = 0f
     private var lastDistance = 0f
     private var velocityTracker: VelocityTracker? = null
     private var settleAnimator: ValueAnimator? = null
@@ -92,6 +96,9 @@ class TransformCropView @JvmOverloads constructor(
     private var displayRotation = 0f
     private var displayScale = 1f
     private var displayAnimator: ValueAnimator? = null
+    private var textureRotation = 0f
+    private var textureRotationScale = 1f
+    private var cropFrameVisible = true
     private val initialStateMatrix = FloatArray(9)
     private val initialStateCrop = RectF()
     private var initialStateContentLeft = 0f
@@ -315,65 +322,83 @@ class TransformCropView @JvmOverloads constructor(
         return if (deg == 90 || deg == 270) h / w else w / h
     }
 
+    fun hideCropFrame() {
+        cropFrameVisible = false
+        invalidate()
+    }
+
+    private fun toTextureDelta(dx: Float, dy: Float): FloatArray {
+        if (textureRotation == 0f) return floatArrayOf(dx, dy)
+        val rad = Math.toRadians(textureRotation.toDouble())
+        val c = kotlin.math.cos(rad).toFloat()
+        val sn = kotlin.math.sin(rad).toFloat()
+        return floatArrayOf(
+            (dx * c - dy * sn) / textureRotationScale,
+            (dx * sn + dy * c) / textureRotationScale,
+        )
+    }
+
+    fun setTextureRotation(degrees: Int, scale: Float = 1f) {
+        textureRotation = ((degrees % 360) + 360) % 360f
+        textureRotationScale = scale.coerceIn(0.01f, 10f)
+        displayRotation = textureRotation
+        // 裁剪框必须跟随纹理自己的渲染缩放，而不是按裁剪框尺寸重新适配预览。
+        // 裁剪框只是纹理上的一个选区：先裁剪后旋转时 cropRect 已小于完整内容，
+        // 如果再按 cropRect 的旋转包围盒算一次 fit，裁剪框会被放大到预览尺寸，
+        // 和按完整视频缩放的纹理对不上，框内就会露出黑边。
+        displayScale = textureRotationScale
+        cropFrameVisible = true
+        Log.i(
+            "RotFrame",
+            "rot=$textureRotation textureScale=$textureRotationScale displayScale=$displayScale " +
+                "crop=(${cropRect.left},${cropRect.top},${cropRect.right},${cropRect.bottom}) " +
+                "view=(${viewWidth}x${viewHeight}) content=($contentWidth x $contentHeight)",
+        )
+        // 旋转同时改变了导出宽高比和导出矩阵，必须立即重新发射；
+        // 只 invalidate 只会重画裁剪框，导出仍会停留在旋转前的状态。
+        emitMatrix()
+        invalidate()
+    }
+
     fun animateRotation90() {
         if (!initialized) return
         displayAnimator?.cancel()
-        settleAnimator?.cancel()
-        val baseScreen = FloatArray(9)
-        screenMatrix.getValues(baseScreen)
-        val baseCrop = RectF(cropRect)
-        val baseContent = floatArrayOf(contentLeft, contentTop, contentLeft + contentWidth, contentTop + contentHeight)
-        val centerX = contentLeft + contentWidth / 2f
-        val centerY = contentTop + contentHeight / 2f
-        val rotatedContent = CropTransformSdk.rotatedBounds(
-            baseContent[0], baseContent[1], baseContent[2], baseContent[3],
-            centerX, centerY, -90f,
+        cropFrameVisible = false
+        val bounds = contentBounds(screenMatrix)
+        val cx = viewWidth / 2f
+        val cy = viewHeight / 2f
+        val rotated = CropTransformSdk.rotatedBounds(
+            bounds[0], bounds[1], bounds[2], bounds[3], cx, cy, -90f,
         )
         val targetScale = min(
-            viewWidth / (rotatedContent[2] - rotatedContent[0]).coerceAtLeast(1f),
-            viewHeight / (rotatedContent[3] - rotatedContent[1]).coerceAtLeast(1f),
+            viewWidth / (rotated[2] - rotated[0]).coerceAtLeast(1f),
+            viewHeight / (rotated[3] - rotated[1]).coerceAtLeast(1f),
         ).coerceAtMost(1f)
+        val fromRotation = displayRotation
+        val fromScale = displayScale
         displayAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 320L
             interpolator = DecelerateInterpolator()
             addUpdateListener { animator ->
                 val t = animator.animatedValue as Float
-                val d = CropTransformSdk.buildRotationMatrix(
-                    centerX = centerX,
-                    centerY = centerY,
-                    degrees = -90f * t,
-                    scale = 1f + (targetScale - 1f) * t,
-                )
-                val dm = Matrix().apply { setValues(d) }
-                screenMatrix.setValues(CropTransformSdk.multiplyMatrix(d, baseScreen))
-                val c = RectF(baseCrop); dm.mapRect(c); cropRect.set(c)
-                val cb = RectF(baseContent[0], baseContent[1], baseContent[2], baseContent[3])
-                dm.mapRect(cb)
-                contentLeft = cb.left; contentTop = cb.top
-                contentWidth = cb.width(); contentHeight = cb.height()
+                displayRotation = fromRotation - 90f * t
+                displayScale = fromScale + (targetScale - fromScale) * t
                 emitMatrix()
                 invalidate()
             }
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    displayRotation = 0f
-                    displayScale = 1f
-                    baseMatrix.set(screenMatrix)
-                    baseScale = currentScale()
-                    emitMatrix()
-                    invalidate()
-                }
-            })
             start()
         }
     }
 
-    private fun displayMatrix(): Matrix {
+    private fun displayMatrix(scale: Float = displayScale): Matrix {
+        // buildRotationMatrix 的 +degrees 对应屏幕逆时针旋转，和 TextureRenderer
+        // 的旋转方向一致。这里必须传 +displayRotation：传 -displayRotation 会让
+        // 裁剪框与纹理反向旋转，拖动裁剪框上边实际裁掉的是纹理下边。
         val values = CropTransformSdk.buildRotationMatrix(
             centerX = viewWidth / 2f,
             centerY = viewHeight / 2f,
-            degrees = -displayRotation,
-            scale = displayScale,
+            degrees = displayRotation,
+            scale = scale,
         )
         return Matrix().apply { setValues(values) }
     }
@@ -434,6 +459,7 @@ class TransformCropView @JvmOverloads constructor(
         displayAnimator?.cancel()
         displayRotation = 0f
         displayScale = 1f
+        cropFrameVisible = true
         screenMatrix.getValues(initialStateMatrix)
         initialStateCrop.set(cropRect)
         initialStateContentLeft = contentLeft
@@ -446,12 +472,12 @@ class TransformCropView @JvmOverloads constructor(
         orientationQuarterTurns = 0
     }
 
-    private fun drawCropMask(canvas: Canvas) {
+    private fun drawCropMask(canvas: Canvas, rect: RectF) {
         val paint = Paint().apply { color = 0x66000000 }
-        canvas.drawRect(0f, 0f, cropRect.left, viewHeight.toFloat(), paint)
-        canvas.drawRect(cropRect.right, 0f, viewWidth.toFloat(), viewHeight.toFloat(), paint)
-        canvas.drawRect(cropRect.left, 0f, cropRect.right, cropRect.top, paint)
-        canvas.drawRect(cropRect.left, cropRect.bottom, cropRect.right, viewHeight.toFloat(), paint)
+        canvas.drawRect(0f, 0f, rect.left, viewHeight.toFloat(), paint)
+        canvas.drawRect(rect.right, 0f, viewWidth.toFloat(), viewHeight.toFloat(), paint)
+        canvas.drawRect(rect.left, 0f, rect.right, rect.top, paint)
+        canvas.drawRect(rect.left, rect.bottom, rect.right, viewHeight.toFloat(), paint)
     }
 
     private fun emitMatrix() {
@@ -463,8 +489,11 @@ class TransformCropView @JvmOverloads constructor(
                 "aspect=${cropAspect()}",
         )
         screenMatrix.getValues(matrixValues)
-        val displayValues = FloatArray(9)
-        displayMatrix().getValues(displayValues)
+        // 导出只使用旋转，不使用预览裁剪框的 displayScale。
+        // displayScale 是为了把完整视频缩进预览；导出时 cropRect 已经被
+        // buildCropScreenMatrix 拉伸到完整输出，再乘一次缩放会在四周留下黑边。
+        val exportRotationValues = FloatArray(9)
+        displayMatrix(1f).getValues(exportRotationValues)
         val exportValues = if (
             cropRect.width() > 1f &&
             cropRect.height() > 1f &&
@@ -485,16 +514,29 @@ class TransformCropView @JvmOverloads constructor(
         } else {
             matrixValues.copyOf()
         }
-        val rotatedExportValues = CropTransformSdk.multiplyMatrix(exportValues, displayValues)
+        val rotatedExportValues = CropTransformSdk.multiplyMatrix(exportValues, exportRotationValues)
 
         // screenMatrix 杈撳叆鏄?content NDC锛岃緭鍑烘槸 view 鍍忕礌锛?
         // 杩欓噷鎹㈢畻涓?content-relative NDC锛孲DK 鍐嶆寜瑙嗛瀹介珮姣斿仛 letterbox銆?
         // 淇濈暀 3x3 perspective 鍒嗛噺 m6/m7锛屾敮鎸?Camera 3D 缈昏浆銆?
-        val sx = 2f / contentWidth
-        val sy = -2f / contentHeight
+        val rotatedContentWidth = if (textureRotation % 180f == 0f) {
+            contentWidth
+        } else {
+            contentHeight
+        }
+        val rotatedContentHeight = if (textureRotation % 180f == 0f) {
+            contentHeight
+        } else {
+            contentWidth
+        }
+        // 90/270 rotates the content box; NDC normalization must use the
+        // rotated dimensions or the exported frame gets black bands.
+        val sx = 2f / rotatedContentWidth
+        val sy = -2f / rotatedContentHeight
         // 鍐呭鐭╁舰鐩稿 viewport 鐨勫綊涓€鍖栧亸绉伙紝鍙備笌閫忚鐭╅樀鐨?w 鍒嗛噺鎹㈢畻銆?
-        val leftTerm = 1f + 2f * contentLeft / contentWidth
-        val topTerm = 1f + 2f * contentTop / contentHeight
+        // Rotated content box stays centered on the viewport.
+        val leftTerm = viewWidth / rotatedContentWidth
+        val topTerm = viewHeight / rotatedContentHeight
         ndcMatrix.fill(0f)
         ndcMatrix[0] = sx * rotatedExportValues[0] - leftTerm * rotatedExportValues[6]
         ndcMatrix[4] = sx * rotatedExportValues[1] - leftTerm * rotatedExportValues[7]
@@ -508,8 +550,30 @@ class TransformCropView @JvmOverloads constructor(
 
         onMatrixChanged?.invoke(ndcMatrix.copyOf())
 
+        // 导出尺寸按裁剪框实际覆盖的源像素计算，旋转时宽高互换。
+        // 否则完整竖屏视频旋转 90° 后会按源短边编码成 1080x606。
+        if (videoWidth > 0 && videoHeight > 0 &&
+            contentWidth > 0f && contentHeight > 0f &&
+            cropRect.width() > 1f && cropRect.height() > 1f
+        ) {
+            val cropPixelWidth = cropRect.width() / contentWidth * videoWidth
+            val cropPixelHeight = cropRect.height() / contentHeight * videoHeight
+            val rawWidth: Float
+            val rawHeight: Float
+            if (textureRotation % 180f == 0f) {
+                rawWidth = cropPixelWidth
+                rawHeight = cropPixelHeight
+            } else {
+                rawWidth = cropPixelHeight
+                rawHeight = cropPixelWidth
+            }
+            fun even(value: Float): Int =
+                (value.roundToInt() / 2 * 2).coerceAtLeast(2)
+            onExportSizeChanged?.invoke(even(rawWidth), even(rawHeight))
+        }
+
         // 预览使用完整 SurfaceView viewport；这里单独生成 full-viewport NDC 矩阵。
-        val previewScreenValues = CropTransformSdk.multiplyMatrix(displayValues, matrixValues)
+        val previewScreenValues = matrixValues
         val pv = FloatArray(16)
         val pxs = 2f / viewWidth
         val pys = -2f / viewHeight
@@ -523,15 +587,25 @@ class TransformCropView @JvmOverloads constructor(
         pv[7] = previewScreenValues[7]
         pv[10] = 1f
         pv[15] = previewScreenValues[8]
+        Log.d(
+            "MatrixDump",
+            "rot=$textureRotation screen=${matrixValues.joinToString()} " +
+                "content=($contentLeft,$contentTop,$contentWidth,$contentHeight) " +
+                "crop=(${cropRect.left},${cropRect.top},${cropRect.right},${cropRect.bottom}) " +
+                "pv=${pv.joinToString()}",
+        )
         onPreviewMatrixChanged?.invoke(pv)
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (!initialized) return
+        if (!cropFrameVisible) return
+        val displayCrop = RectF(cropRect)
+        displayMatrix().mapRect(displayCrop)
+        drawCropMask(canvas, displayCrop)
         canvas.save()
         canvas.concat(displayMatrix())
-        drawCropMask(canvas)
 
 
         if (cropGestureActive) {
@@ -585,7 +659,10 @@ class TransformCropView @JvmOverloads constructor(
                 val p = toBase(event.x, event.y)
                 lastX = p[0]
                 lastY = p[1]
+                lastScreenX = event.x
+                lastScreenY = event.y
                 gestureStartScale = currentScale()
+                gestureStartMatrix.set(screenMatrix)
                 activeHandle = findHandle(p[0], p[1])
                 mode = if (activeHandle >= 0) Mode.CROP else Mode.TRANSFORM
                 if (mode == Mode.CROP) {
@@ -615,24 +692,38 @@ class TransformCropView @JvmOverloads constructor(
                     val p = toBase(event.x, event.y)
                     moveCrop(p[0], p[1])
                 } else if (event.pointerCount >= 2) {
-                    val focus = toBase(focusX(event), focusY(event))
-                    val focusX = focus[0]
-                    val focusY = focus[1]
+                    val rawFocusX = focusX(event)
+                    val rawFocusY = focusY(event)
+                    val focusDelta = toTextureDelta(
+                        rawFocusX - viewWidth / 2f,
+                        rawFocusY - viewHeight / 2f,
+                    )
+                    val focusX = viewWidth / 2f + focusDelta[0] / textureRotationScale
+                    val focusY = viewHeight / 2f + focusDelta[1] / textureRotationScale
+                    Log.d(
+                        "PinchDump",
+                        "raw=($rawFocusX,$rawFocusY) local=($focusX,$focusY) " +
+                            "rot=$textureRotation scale=$textureRotationScale",
+                    )
                     val distance = distance(event)
                     if (lastDistance > 0f) {
                         val rawFactor = distance / lastDistance
-                        val current = currentScale()
-                        val minFactor = (baseScale / current).coerceAtLeast(0.0001f)
-                        val factor = rawFactor.coerceAtLeast(minFactor)
+                        val factor = rawFactor.coerceAtLeast(0.05f)
                         screenMatrix.postScale(factor, factor, focusX, focusY)
                     }
                     lastDistance = distance
                 } else {
-                    val dx = event.x - lastX
-                    val dy = event.y - lastY
+                    val rawDx = event.x - lastScreenX
+                    val rawDy = event.y - lastScreenY
+                    var dx = rawDx
+                    var dy = rawDy
+                    val local = toTextureDelta(rawDx, rawDy)
+                    dx = local[0]
+                    dy = local[1]
+                    Log.d("RotPan", "raw=($rawDx,$rawDy) local=($dx,$dy) rot=$textureRotation")
                     screenMatrix.postTranslate(dx, dy)
-                    lastX = event.x
-                    lastY = event.y
+                    lastScreenX = event.x
+                    lastScreenY = event.y
                 }
                 emitMatrix()
                 invalidate()
@@ -646,6 +737,8 @@ class TransformCropView @JvmOverloads constructor(
                     val remaining = if (event.actionIndex == 0) 1 else 0
                     lastX = event.getX(remaining)
                     lastY = event.getY(remaining)
+                    lastScreenX = event.getX(remaining)
+                    lastScreenY = event.getY(remaining)
                 }
                 return true
             }
@@ -807,6 +900,17 @@ class TransformCropView @JvmOverloads constructor(
 
     private fun settle(velocityX: Float, velocityY: Float) {
         if (!initialized || cropRect.width() <= 0f || cropRect.height() <= 0f) return
+        if (!cropFrameVisible) {
+            val scaleNow = currentScale()
+            if (pinchGestureActive && scaleNow <= baseScale + 0.001f) {
+                animateMatrixTo(baseMatrix, 220L)
+            } else {
+                // 旋转状态下裁剪框隐藏，没有裁剪边界可吸附；
+                // 单指/缩放松手统一回弹到本次手势开始位置。
+                animateMatrixTo(gestureStartMatrix, 220L)
+            }
+            return
+        }
         val currentBounds = contentBounds(screenMatrix)
         val width = currentBounds[2] - currentBounds[0]
         val height = currentBounds[3] - currentBounds[1]

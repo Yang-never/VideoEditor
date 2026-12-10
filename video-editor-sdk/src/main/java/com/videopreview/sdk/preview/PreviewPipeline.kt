@@ -115,6 +115,16 @@ class PreviewPipeline(
         audioPlayer?.setMuted(muted)
     }
 
+    fun setRotation(degrees: Int, scale: Float = 1f) {
+        renderHandler.post {
+            textureRenderer?.setRotation(degrees, scale)
+            val surface = windowEglSurface
+            if (surface != EGL14.EGL_NO_SURFACE) {
+                runCatching { textureRenderer?.redrawLastFrame(surface) }
+            }
+        }
+    }
+
     fun setTransform(matrix: FloatArray?) {
         // 手势高频回调只保留最新一帧，避免 RenderHandler 队列堆积。
         transformMatrix = matrix?.copyOf()
@@ -209,7 +219,7 @@ class PreviewPipeline(
             core.makeCurrentOffscreen()
             eglCore = core
 
-            val renderer = TextureRenderer(core, fillViewport = true)
+            val renderer = TextureRenderer(core, fillViewport = true, rotateGeometry = true)
             renderer.setTransform(transformMatrix)
             renderer.surfaceTexture?.setOnFrameAvailableListener(this, renderHandler)
             textureRenderer = renderer

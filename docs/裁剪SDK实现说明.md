@@ -22,7 +22,7 @@ ExportConfig
 新增：
 
 ```text
-video-editor-sdk/.../crop/CropTransformSdk.kt
+video-editor-crop/src/main/java/com/videopreview/crop/CropTransformSdk.kt
 ```
 
 提供：
@@ -165,9 +165,12 @@ BUILD SUCCESSFUL
   PreviewActivity     组件编排
 
 SDK：
+  video-editor-crop   独立裁剪依赖，包名 com.videopreview.crop
   CropTransformSdk    纯矩阵计算，不持有 Rect
   VideoEditor         命令 / 状态
   TextureRenderer     消费最终矩阵
 ```
 
 接入工程不直接碰 GL；SDK 不持有裁剪框和动画状态。
+`video-editor-sdk` 不再保留空的 `com.videopreview.sdk.crop` 包，
+避免同一职责出现两个包名。

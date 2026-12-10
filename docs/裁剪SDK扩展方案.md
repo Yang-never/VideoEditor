@@ -36,7 +36,9 @@ video-editor-sdk/
   core/                      命令与状态
   preview/                   SurfaceView / GL 预览
   exporting/                 MP4 编码
-  crop/CropTransformSdk      纯裁剪矩阵计算，不持有 Rect
+
+video-editor-crop/           独立裁剪依赖
+  com.videopreview.crop/     CropTransformSdk，纯矩阵计算，不持有 Rect
 ```
 
 裁剪框区域由接入工程持有，SDK 只接收归一化参数或最终矩阵。

@@ -75,6 +75,7 @@ class PreviewActivity : AppCompatActivity() {
     private var thumbnailJob: Job? = null
     private var displayedProgress = 0f
     private var previewRotated = false
+    private var textureRotation = 0
     private val previewInsetPx: Int
         get() = (10f * resources.displayMetrics.density).toInt()
     private var exportDialog: AlertDialog? = null
@@ -164,6 +165,9 @@ class PreviewActivity : AppCompatActivity() {
         transformView.onPreviewMatrixChanged = { matrix ->
             editor?.setPreviewTransform(matrix)
         }
+        transformView.onExportSizeChanged = { width, height ->
+            editor?.setExportSize(width, height)
+        }
         // 旋转完全由 TransformCropView 内部矩阵动画处理，不再改变 viewport。
         previewContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             applyPreviewLayout()
@@ -174,10 +178,38 @@ class PreviewActivity : AppCompatActivity() {
         transformView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             applyTransformSize()
         }
-        rotateButton.isEnabled = false
+        rotateButton.isEnabled = true
         mirrorButton.isEnabled = false
-        rotateButton.setOnClickListener { transformView.animateRotation90() }
-        resetTransformButton.setOnClickListener { transformView.reset() }
+        rotateButton.setOnClickListener {
+            textureRotation = (textureRotation + 90) % 360
+            val m = currentMetadata
+            val scale = if (m != null && textureRotation % 180 == 90) {
+                val vw = surfaceView.width.coerceAtLeast(1).toFloat()
+                val vh = surfaceView.height.coerceAtLeast(1).toFloat()
+                val aspect = m.displayWidth.toFloat() / m.displayHeight
+                val cw: Float
+                val ch: Float
+                if (vw / vh > aspect) {
+                    ch = vh; cw = vh * aspect
+                } else {
+                    cw = vw; ch = vw / aspect
+                }
+                minOf(vw / ch, vh / cw).coerceAtMost(1f)
+            } else 1f
+            editor?.setPreviewRotation(textureRotation, scale)
+            transformView.isEnabled = true
+            transformView.setTextureRotation(textureRotation, scale)
+            transformView.isEnabled = true
+            transformView.alpha = 1f
+        }
+        resetTransformButton.setOnClickListener {
+            textureRotation = 0
+            transformView.setTextureRotation(0, 1f)
+            editor?.setPreviewRotation(0)
+            transformView.isEnabled = true
+            transformView.alpha = 1f
+            transformView.reset()
+        }
 
         thumbnailTrack.setOnSeekListener { progress, isFinal ->
             dispatchSeek(progress, isFinal)

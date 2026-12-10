@@ -36,6 +36,7 @@ import kotlin.math.roundToInt
 class TextureRenderer(
     private val eglCore: EglCore,
     private val fillViewport: Boolean = false,
+    private val rotateGeometry: Boolean = false,
 ) {
 
     companion object {
@@ -120,6 +121,7 @@ class TextureRenderer(
     private var videoWidth = 0
     private var videoHeight = 0
     private var rotationSteps = 0
+    private var rotationScale = 1f
     private var textureMatrixHasRotation = false
 
     /** 只用于日志，避免每帧刷屏 */
@@ -169,7 +171,8 @@ class TextureRenderer(
     }
 
     /** 容器里的旋转角，只取 0/90/180/270。 */
-    fun setRotation(degrees: Int) {
+    fun setRotation(degrees: Int, scale: Float = 1f) {
+        rotationScale = scale.coerceIn(0.01f, 10f)
         val steps = ((degrees / 90) % 4 + 4) % 4
         if (steps == rotationSteps) {
             return
@@ -239,7 +242,6 @@ class TextureRenderer(
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
 
         if (fillViewport) {
-            // 预览由接入工程控制 SurfaceView 宽高比，使用完整 viewport。
             GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
         } else {
             // 始终保留视频原始宽高比的内容矩形。
@@ -397,6 +399,36 @@ class TextureRenderer(
         return textureId
     }
 
+    private fun rotateTransform(
+        source: FloatArray,
+        steps: Int,
+        surfaceAspect: Float,
+        surfaceWidth: Int,
+        surfaceHeight: Int,
+    ): FloatArray {
+        val rad = Math.toRadians(90.0 * steps)
+        val c = kotlin.math.cos(rad).toFloat()
+        val s = kotlin.math.sin(rad).toFloat()
+        // NDC 的 x/y 像素比例不同。90/270 旋转必须在 NDC 中补偿
+        // surfaceHeight/surfaceWidth，否则纹理会被拉伸。
+        val ax = if (steps % 2 == 0) 1f else surfaceAspect
+        val ay = if (steps % 2 == 0) 1f else 1f / surfaceAspect
+        val fit = rotationScale
+        val rot = floatArrayOf(
+            fit * c, fit * s * ax, 0f, 0f,
+            -fit * s * ay, fit * c, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            0f, 0f, 0f, 1f,
+        )
+        val out = FloatArray(16)
+        for (col in 0 until 4) for (row in 0 until 4) {
+            var sum = 0f
+            for (k in 0 until 4) sum += rot[k * 4 + row] * source[col * 4 + k]
+            out[col * 4 + row] = sum
+        }
+        return out
+    }
+
     private fun drawQuad(transform: FloatArray?) {
         GLES30.glUseProgram(program)
 
@@ -405,14 +437,25 @@ class TextureRenderer(
         GLES30.glUniform1i(textureLocation, 0)
 
         GLES30.glUniformMatrix4fv(textureMatrixLocation, 1, false, textureMatrix, 0)
+        val finalTransform = if (rotateGeometry && !textureMatrixHasRotation && rotationSteps != 0) {
+            rotateTransform(
+                transform ?: IDENTITY_MATRIX,
+                rotationSteps,
+                lastSurfaceWidth.toFloat() / lastSurfaceHeight.coerceAtLeast(1).toFloat(),
+                lastSurfaceWidth,
+                lastSurfaceHeight,
+            )
+        } else {
+            transform ?: IDENTITY_MATRIX
+        }
         GLES30.glUniformMatrix4fv(
             transformLocation,
             1,
             false,
-            transform ?: IDENTITY_MATRIX,
+            finalTransform,
             0,
         )
-        val uvRotation = if (textureMatrixHasRotation) 0 else rotationSteps
+        val uvRotation = if (rotateGeometry || textureMatrixHasRotation) 0 else rotationSteps
         GLES30.glUniform1i(rotationLocation, uvRotation)
 
         // VAO 里已经记好 VBO 和属性指针，绑定即可画

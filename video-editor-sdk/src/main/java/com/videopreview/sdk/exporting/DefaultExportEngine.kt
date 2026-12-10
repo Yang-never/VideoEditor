@@ -28,6 +28,8 @@ class DefaultExportEngine(
                 trimEndUs = request.range.endUs,
                 transform = request.config.transform,
                 outputAspect = request.config.outputAspect,
+                outputWidth = request.config.outputWidth,
+                outputHeight = request.config.outputHeight,
                 onProgress = { percent ->
                     trySend(ExportEvent.Progress(percent))
                 }

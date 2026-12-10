@@ -27,6 +27,9 @@ data class ExportConfig(
     val transform: FloatArray? = null,
     /** 导出画幅宽高比；null 表示沿用源视频显示比例。 */
     val outputAspect: Float? = null,
+    /** 导出像素尺寸；同时提供时优先于 outputAspect 推导的尺寸。 */
+    val outputWidth: Int? = null,
+    val outputHeight: Int? = null,
 )
 
 data class ExportRequest(

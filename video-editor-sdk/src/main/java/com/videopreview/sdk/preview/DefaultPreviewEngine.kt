@@ -109,6 +109,10 @@ class DefaultPreviewEngine(
         pipeline.setLooping(enabled)
     }
 
+    override fun setRotation(degrees: Int, scale: Float) {
+        pipeline.setRotation(degrees, scale)
+    }
+
     override fun setTransform(matrix: FloatArray?) {
         pipeline.setTransform(matrix)
     }

@@ -76,6 +76,8 @@ class VideoEditor(
     private var previewEventsJob: Job? = null
     private var previewTransform: FloatArray? = null
     private var exportAspect: Float? = null
+    private var exportWidth: Int? = null
+    private var exportHeight: Int? = null
 
     init {
         bindPreview(previewEngine)
@@ -141,6 +143,10 @@ class VideoEditor(
         dispatch(EditorCommand.PreviewTransformChanged(matrix))
     }
 
+    fun setPreviewRotation(degrees: Int, scale: Float = 1f) {
+        previewEngine?.setRotation(degrees, scale)
+    }
+
     fun setPreviewTransform(matrix: FloatArray?) {
         dispatch(EditorCommand.PreviewOnlyTransformChanged(matrix))
     }
@@ -151,6 +157,12 @@ class VideoEditor(
 
     fun setExportAspect(aspect: Float?) {
         exportAspect = aspect?.takeIf { it.isFinite() && it > 0f }
+    }
+
+    /** 导出像素尺寸；为空时由 outputAspect 推导。 */
+    fun setExportSize(width: Int?, height: Int?) {
+        exportWidth = width?.takeIf { it >= 2 }
+        exportHeight = height?.takeIf { it >= 2 }
     }
 
     // ---------------------------------------------------------------------
@@ -418,6 +430,8 @@ class VideoEditor(
                             muteAudio = muted,
                             transform = previewTransform,
                             outputAspect = exportAspect,
+                            outputWidth = exportWidth,
+                            outputHeight = exportHeight,
                         ),
                     )
                 ).collect { event ->

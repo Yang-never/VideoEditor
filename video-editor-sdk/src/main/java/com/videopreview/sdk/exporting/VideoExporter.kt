@@ -56,6 +56,8 @@ class VideoExporter(private val context: Context) {
         trimEndUs: Long = Long.MAX_VALUE,
         transform: FloatArray? = null,
         outputAspect: Float? = null,
+        outputWidth: Int? = null,
+        outputHeight: Int? = null,
         onProgress: ((Int) -> Unit)? = null,
     ): Result {
         val outputName = "VideoPreview_${
@@ -101,15 +103,26 @@ class VideoExporter(private val context: Context) {
             val displayWidth = if (rotation % 180 == 0) sourceWidth else sourceHeight
             val displayHeight = if (rotation % 180 == 0) sourceHeight else sourceWidth
             val sourceAspect = displayWidth.toFloat() / displayHeight
-            val aspect = (outputAspect ?: sourceAspect).coerceIn(0.05f, 20f)
-            val outputWidth: Int
-            val outputHeight: Int
-            if (aspect >= sourceAspect) {
-                outputWidth = (displayWidth / 2 * 2).coerceAtLeast(2)
-                outputHeight = (outputWidth / aspect).toInt().let { it / 2 * 2 }.coerceAtLeast(2)
+            val requestedWidth = outputWidth?.takeIf { it >= 2 }
+            val requestedHeight = outputHeight?.takeIf { it >= 2 }
+            val requestedAspect = if (requestedWidth != null && requestedHeight != null) {
+                requestedWidth.toFloat() / requestedHeight
             } else {
-                outputHeight = (displayHeight / 2 * 2).coerceAtLeast(2)
-                outputWidth = (outputHeight * aspect).toInt().let { it / 2 * 2 }.coerceAtLeast(2)
+                null
+            }
+            val aspect = (requestedAspect ?: outputAspect ?: sourceAspect)
+                .coerceIn(0.05f, 20f)
+            val encodedWidth: Int
+            val encodedHeight: Int
+            if (requestedWidth != null && requestedHeight != null) {
+                encodedWidth = (requestedWidth / 2 * 2).coerceAtLeast(2)
+                encodedHeight = (requestedHeight / 2 * 2).coerceAtLeast(2)
+            } else if (aspect >= sourceAspect) {
+                encodedWidth = (displayWidth / 2 * 2).coerceAtLeast(2)
+                encodedHeight = (encodedWidth / aspect).toInt().let { it / 2 * 2 }.coerceAtLeast(2)
+            } else {
+                encodedHeight = (displayHeight / 2 * 2).coerceAtLeast(2)
+                encodedWidth = (encodedHeight * aspect).toInt().let { it / 2 * 2 }.coerceAtLeast(2)
             }
             val frameRate = sourceFormat.getIntOrZero(MediaFormat.KEY_FRAME_RATE)
                 .takeIf { it in 15..60 } ?: 30
@@ -139,17 +152,17 @@ class VideoExporter(private val context: Context) {
 
             Log.i(
                 "CropExport",
-                "export display=${displayWidth}x$displayHeight output=${outputWidth}x$outputHeight " +
+                "export display=${displayWidth}x$displayHeight output=${encodedWidth}x$encodedHeight " +
                     "aspect=$aspect transform=${transform?.joinToString()}",
             )
             val encoderFormat = MediaFormat.createVideoFormat(
                 MediaFormat.MIMETYPE_VIDEO_AVC,
-                outputWidth,
-                outputHeight
+                encodedWidth,
+                encodedHeight
             ).apply {
                 setInteger(
                     MediaFormat.KEY_BIT_RATE,
-                    (outputWidth * outputHeight * 4).coerceIn(2_000_000, 20_000_000)
+                    (encodedWidth * encodedHeight * 4).coerceIn(2_000_000, 20_000_000)
                 )
                 setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
