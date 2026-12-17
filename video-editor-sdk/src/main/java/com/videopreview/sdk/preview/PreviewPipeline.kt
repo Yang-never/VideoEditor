@@ -15,6 +15,7 @@ import android.view.Surface
 import android.view.SurfaceHolder
 import com.videopreview.sdk.preview.EglCore
 import com.videopreview.sdk.preview.TextureRenderer
+import com.videopreview.sdk.core.AdjustState
 import com.videopreview.sdk.core.AudioInfo
 import com.videopreview.sdk.core.HdrInfo
 import com.videopreview.sdk.core.HdrType
@@ -86,6 +87,9 @@ class PreviewPipeline(
     @Volatile
     private var hdrInfo = HdrInfo()
 
+    @Volatile
+    private var adjustState = AdjustState()
+
     /** 预览是否走 HDR 直通（BT.2020/HLG 窗口 + shader 直通）。 */
     @Volatile
     private var hdrPreviewEnabled = false
@@ -128,6 +132,14 @@ class PreviewPipeline(
         hdrInfo = info
         renderHandler.post {
             textureRenderer?.setHdrInfo(info)
+        }
+    }
+
+    /** 调节参数；渲染线程应用。 */
+    fun setAdjustState(state: AdjustState) {
+        adjustState = state
+        renderHandler.post {
+            textureRenderer?.setAdjustState(state)
         }
     }
 
@@ -254,6 +266,7 @@ class PreviewPipeline(
             renderer.setVideoSize(info.width, info.height)
             renderer.setRotation(info.rotationDegrees)
             renderer.setHdrInfo(info.hdr)
+            renderer.setAdjustState(adjustState)
 
             val wantHdrPreview = info.hdr.type == HdrType.HLG &&
                 core.isTenBit &&

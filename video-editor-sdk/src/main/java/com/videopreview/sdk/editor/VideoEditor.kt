@@ -1,5 +1,6 @@
 package com.videopreview.sdk.editor
 
+import com.videopreview.sdk.core.AdjustState
 import com.videopreview.sdk.core.EditorCommand
 import com.videopreview.sdk.core.EditorState
 import com.videopreview.sdk.core.ExportState
@@ -79,6 +80,7 @@ class VideoEditor(
     init {
         bindPreview(previewEngine)
         applyRenderEffects()
+        applyAdjustState()
     }
 
     // ---------------------------------------------------------------------
@@ -110,6 +112,12 @@ class VideoEditor(
     fun setTrim(range: TimeRange) {
         dispatch(EditorCommand.TrimChanged(range))
     }
+
+    /** 设置调节参数；相同的参数重复设置会被状态去重。 */
+    fun setAdjustments(state: AdjustState) = dispatch(EditorCommand.AdjustmentsChanged(state))
+
+    /** 重置全部调节效果。 */
+    fun resetAdjustments() = dispatch(EditorCommand.ResetAdjustments)
 
     fun export() {
         dispatch(EditorCommand.ExportClicked)
@@ -181,6 +189,16 @@ class VideoEditor(
                     update { it.copy(trim = command.range.clampTo(it.durationUs)) }
                 }
 
+                is EditorCommand.AdjustmentsChanged -> {
+                    update { it.copy(adjust = command.state.clamped()) }
+                    applyAdjustState()
+                }
+
+                EditorCommand.ResetAdjustments -> {
+                    update { it.copy(adjust = AdjustState()) }
+                    applyAdjustState()
+                }
+
                 EditorCommand.ExportClicked -> handleExportClicked()
                 is EditorCommand.ExportProgress -> {
                     update {
@@ -238,6 +256,7 @@ class VideoEditor(
 
     private fun handleMediaLoaded(command: EditorCommand.MediaLoaded) {
         val duration = command.metadata.durationUs
+        val isNewSource = state.value.source != command.source
         update {
             it.copy(
                 source = command.source,
@@ -246,9 +265,13 @@ class VideoEditor(
                     isLooping = it.playback.isLooping,
                 ),
                 trim = TimeRange.Full.clampTo(duration),
+                adjust = if (isNewSource) AdjustState() else it.adjust,
                 export = ExportState.Idle,
                 error = null,
             )
+        }
+        if (isNewSource) {
+            applyAdjustState()
         }
     }
 
@@ -359,13 +382,14 @@ class VideoEditor(
             )
         }
 
-        startExport(mediaSource, current.trim, current.playback.isMuted)
+        startExport(mediaSource, current.trim, current.playback.isMuted, current.adjust)
     }
 
     private fun startExport(
         mediaSource: MediaSource,
         range: TimeRange,
         muted: Boolean,
+        adjust: AdjustState,
     ) {
         val engine = exportEngine ?: return
 
@@ -376,7 +400,10 @@ class VideoEditor(
                     ExportRequest(
                         source = mediaSource,
                         range = range,
-                        config = ExportConfig(muteAudio = muted),
+                        config = ExportConfig(
+                            muteAudio = muted,
+                            adjust = adjust,
+                        ),
                     )
                 ).collect { event ->
                     when (event) {
@@ -472,6 +499,11 @@ class VideoEditor(
 
         source?.let { engine.attach(it) }
         applyRenderEffects()
+        applyAdjustState()
+    }
+
+    private fun applyAdjustState() {
+        previewEngine?.setAdjustState(state.value.adjust)
     }
 
     private fun applyRenderEffects() {

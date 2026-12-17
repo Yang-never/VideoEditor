@@ -1,6 +1,7 @@
 package com.videopreview.sdk.exporting
 
 import android.net.Uri
+import com.videopreview.sdk.core.AdjustState
 import com.videopreview.sdk.core.MediaSource
 import com.videopreview.sdk.core.TimeRange
 import com.videopreview.sdk.render.RenderEffect
@@ -23,6 +24,8 @@ data class ExportConfig(
     val frameRate: Int? = null,
     val bitrate: Int? = null,
     val muteAudio: Boolean = false,
+    /** 调节参数；预览与导出共用。 */
+    val adjust: AdjustState = AdjustState(),
 )
 
 data class ExportRequest(

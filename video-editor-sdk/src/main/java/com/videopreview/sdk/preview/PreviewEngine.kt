@@ -1,5 +1,6 @@
 package com.videopreview.sdk.preview
 
+import com.videopreview.sdk.core.AdjustState
 import com.videopreview.sdk.core.MediaMetadata
 import com.videopreview.sdk.core.MediaSource
 import com.videopreview.sdk.render.RenderEffect
@@ -34,6 +35,9 @@ interface PreviewEngine {
 
     /** 预览和导出共用同一组渲染效果；默认实现忽略。 */
     fun setRenderEffects(effects: List<RenderEffect>) = Unit
+
+    /** 调节参数；默认实现忽略。 */
+    fun setAdjustState(state: AdjustState) = Unit
 
     fun release()
 }

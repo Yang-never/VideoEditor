@@ -29,6 +29,10 @@ sealed interface EditorCommand {
 
     data class TrimChanged(val range: TimeRange) : EditorCommand
 
+    /** 调节参数变化（可叠加）。 */
+    data class AdjustmentsChanged(val state: AdjustState) : EditorCommand
+    data object ResetAdjustments : EditorCommand
+
     /** 预览 HDR 直通状态变化。 */
     data class PreviewHdrChanged(val enabled: Boolean, val reason: String) : EditorCommand
 

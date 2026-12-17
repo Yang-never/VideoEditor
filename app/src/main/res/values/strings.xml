@@ -26,6 +26,28 @@
     <string name="toast_export_failed">导出失败：%1$s</string>
     <string name="toast_no_uri">没有拿到视频 URI，已退出预览</string>
 
+    <!-- 调节 -->
+    <string name="btn_adjust">调节</string>
+    <string name="btn_smart">智能</string>
+    <string name="btn_reset_adjust">重置</string>
+    <string name="adjust_title">视频调节</string>
+    <string name="adjust_done">完成</string>
+    <string name="adjust_contrast">对比度</string>
+    <string name="adjust_brightness">亮度</string>
+    <string name="adjust_exposure">曝光</string>
+    <string name="adjust_highlights">高光</string>
+    <string name="adjust_shadows">阴影</string>
+    <string name="adjust_blacks">黑点</string>
+    <string name="adjust_saturation">饱和度</string>
+    <string name="adjust_temperature">色温</string>
+    <string name="adjust_tint">色调</string>
+    <string name="adjust_sharpen">锐化</string>
+    <string name="adjust_clarity">清晰</string>
+    <string name="adjust_denoise">噪点消除</string>
+    <string name="adjust_vignette">暗角</string>
+    <string name="toast_smart_ok">智能调节已应用</string>
+    <string name="toast_smart_failed">智能调节分析失败</string>
+
     <!-- 顶部信息条：MIME / 尺寸 / 旋转 / 时长 / 解码器 -->
     <string name="info_format">MIME：%1$s　分辨率：%2$s　旋转：%3$s　时长：%4$s\n解码器：%5$s</string>
     <string name="info_hdr">动态范围：%1$s（%2$dbit）</string>

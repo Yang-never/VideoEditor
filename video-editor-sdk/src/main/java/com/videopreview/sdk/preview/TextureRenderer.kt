@@ -7,6 +7,9 @@ import android.opengl.GLES30
 import android.util.Log
 import android.util.Size
 import android.view.Surface
+import com.videopreview.sdk.adjust.AdjustChain
+import com.videopreview.sdk.adjust.AdjustUniforms
+import com.videopreview.sdk.core.AdjustState
 import com.videopreview.sdk.core.HdrInfo
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -62,6 +65,23 @@ class TextureRenderer(private val eglCore: EglCore) {
             uniform mat4 uTextureMatrix;
             uniform int uRotation;
             uniform int uMode;
+            uniform int uHasAdjust;
+            uniform int uHasDetail;
+            uniform vec2 uTexelSize;
+
+            uniform float uExposure;
+            uniform float uContrast;
+            uniform float uBrightness;
+            uniform float uHighlights;
+            uniform float uShadows;
+            uniform float uBlacks;
+            uniform float uSaturation;
+            uniform float uTemperature;
+            uniform float uTint;
+            uniform float uSharpen;
+            uniform float uClarity;
+            uniform float uDenoise;
+            uniform float uVignette;
 
             const vec3 LUMA_2020 = vec3(0.2627, 0.6780, 0.0593);
             const float HLG_A = 0.17883277;
@@ -75,6 +95,13 @@ class TextureRenderer(private val eglCore: EglCore) {
                 return mix(low, high, step(vec3(0.5), v));
             }
 
+            vec3 hlgOetf(vec3 e) {
+                e = clamp(e, 0.0, 1.0);
+                vec3 low = sqrt(3.0 * e);
+                vec3 high = HLG_A * log(max(12.0 * e - HLG_B, vec3(1e-6))) + HLG_C;
+                return mix(low, high, step(vec3(1.0 / 12.0), e));
+            }
+
             vec3 hlgToDisplay(vec3 lin) {
                 float y = dot(lin, LUMA_2020);
                 vec3 disp = lin * pow(max(y, 1e-4), 0.2);
@@ -85,6 +112,56 @@ class TextureRenderer(private val eglCore: EglCore) {
                 );
                 vec3 c = clamp(BT2020_TO_709 * disp, 0.0, 1.0);
                 return pow(c, vec3(1.0 / 2.2));
+            }
+
+            vec3 sampleLinear(vec2 uv) {
+                vec3 c = texture(sTexture, uv).rgb;
+                if (uMode == 0) {
+                    return pow(clamp(c, 0.0, 1.0), vec3(2.2));
+                }
+                return hlgInvOetf(c);
+            }
+
+            vec3 applyDetail(vec3 center, vec2 uv) {
+                vec2 dx = vec2(uTexelSize.x, 0.0);
+                vec2 dy = vec2(0.0, uTexelSize.y);
+                vec3 blur = center;
+                blur += sampleLinear(uv + dx);
+                blur += sampleLinear(uv - dx);
+                blur += sampleLinear(uv + dy);
+                blur += sampleLinear(uv - dy);
+                blur += sampleLinear(uv + dx + dy);
+                blur += sampleLinear(uv + dx - dy);
+                blur += sampleLinear(uv - dx + dy);
+                blur += sampleLinear(uv - dx - dy);
+                blur /= 9.0;
+
+                vec3 c = center;
+                c += (center - blur) * uSharpen * 1.5;
+                c += (center - blur) * uClarity * 2.0;
+                c = mix(c, blur, uDenoise * 0.8);
+                return max(c, 0.0);
+            }
+
+            vec3 applyTone(vec3 c) {
+                c *= exp2(uExposure);
+                c += uBrightness * 0.08;
+                c = (c - 0.18) * (1.0 + uContrast) + 0.18;
+
+                float y = dot(c, LUMA_2020);
+                c += uShadows * (1.0 - smoothstep(0.0, 0.5, y)) * 0.15;
+                c -= uHighlights * smoothstep(0.5, 1.0, y) * 0.15;
+                c += uBlacks * 0.05;
+                c = max(c, 0.0);
+
+                y = dot(c, LUMA_2020);
+                c = mix(vec3(y), c, 1.0 + uSaturation);
+                c.r *= 1.0 + uTemperature * 0.08;
+                c.b *= 1.0 - uTemperature * 0.08;
+                c.g *= 1.0 + uTint * 0.05;
+                c.r *= 1.0 - uTint * 0.025;
+                c.b *= 1.0 - uTint * 0.025;
+                return max(c, 0.0);
             }
 
             void main() {
@@ -101,12 +178,34 @@ class TextureRenderer(private val eglCore: EglCore) {
                 }
 
                 vec2 tex = (uTextureMatrix * vec4(s, 0.0, 1.0)).xy;
-                vec3 rgb = texture(sTexture, tex).rgb;
+                vec3 raw = texture(sTexture, tex).rgb;
 
-                if (uMode == 2) {
-                    fragColor = vec4(hlgToDisplay(hlgInvOetf(rgb)), 1.0);
+                if (uHasAdjust == 0) {
+                    if (uMode == 2) {
+                        fragColor = vec4(hlgToDisplay(hlgInvOetf(raw)), 1.0);
+                    } else {
+                        fragColor = vec4(raw, 1.0);
+                    }
+                    return;
+                }
+
+                vec3 lin = sampleLinear(tex);
+                if (uHasDetail == 1) {
+                    lin = applyDetail(lin, tex);
+                }
+                lin = applyTone(lin);
+
+                if (uVignette != 0.0) {
+                    float dist = distance(vUv, vec2(0.5));
+                    lin *= 1.0 - uVignette * 0.6 * smoothstep(0.35, 0.75, dist);
+                }
+
+                if (uMode == 1) {
+                    fragColor = vec4(hlgOetf(lin), 1.0);
+                } else if (uMode == 2) {
+                    fragColor = vec4(hlgToDisplay(lin), 1.0);
                 } else {
-                    fragColor = vec4(rgb, 1.0);
+                    fragColor = vec4(pow(clamp(lin, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
                 }
             }
         """
@@ -128,6 +227,22 @@ class TextureRenderer(private val eglCore: EglCore) {
     private var rotationLocation = -1
     private var modeLocation = -1
     private var textureLocation = -1
+    private var hasAdjustLocation = -1
+    private var hasDetailLocation = -1
+    private var texelSizeLocation = -1
+    private var exposureLocation = -1
+    private var contrastLocation = -1
+    private var brightnessLocation = -1
+    private var highlightsLocation = -1
+    private var shadowsLocation = -1
+    private var blacksLocation = -1
+    private var saturationLocation = -1
+    private var temperatureLocation = -1
+    private var tintLocation = -1
+    private var sharpenLocation = -1
+    private var clarityLocation = -1
+    private var denoiseLocation = -1
+    private var vignetteLocation = -1
 
     var surfaceTexture: SurfaceTexture? = null
         private set
@@ -143,6 +258,8 @@ class TextureRenderer(private val eglCore: EglCore) {
     private var matrixRotationSteps = 0
     private var mode = Mode.SDR
     private var hdrInfo = HdrInfo()
+    private val adjustChain = AdjustChain()
+    private var adjustUniforms = AdjustUniforms()
 
     private var lastSurfaceWidth = 0
     private var lastSurfaceHeight = 0
@@ -190,6 +307,15 @@ class TextureRenderer(private val eglCore: EglCore) {
     fun setMode(mode: Mode) {
         this.mode = mode
         Log.i(TAG, "渲染模式：$mode")
+    }
+
+    /** 调节参数；由 AdjustChain 聚合后上传 shader。 */
+    fun setAdjustState(state: AdjustState) {
+        adjustUniforms = adjustChain.uniforms(state)
+        Log.i(
+            TAG,
+            "调节参数：active=${adjustChain.activeEffectIds(state)}，hasAdjust=${adjustUniforms.hasAdjustment}"
+        )
     }
 
     /** 显示方向尺寸（容器旋转后）。 */
@@ -338,6 +464,22 @@ class TextureRenderer(private val eglCore: EglCore) {
         rotationLocation = GLES30.glGetUniformLocation(program, "uRotation")
         modeLocation = GLES30.glGetUniformLocation(program, "uMode")
         textureLocation = GLES30.glGetUniformLocation(program, "sTexture")
+        hasAdjustLocation = GLES30.glGetUniformLocation(program, "uHasAdjust")
+        hasDetailLocation = GLES30.glGetUniformLocation(program, "uHasDetail")
+        texelSizeLocation = GLES30.glGetUniformLocation(program, "uTexelSize")
+        exposureLocation = GLES30.glGetUniformLocation(program, "uExposure")
+        contrastLocation = GLES30.glGetUniformLocation(program, "uContrast")
+        brightnessLocation = GLES30.glGetUniformLocation(program, "uBrightness")
+        highlightsLocation = GLES30.glGetUniformLocation(program, "uHighlights")
+        shadowsLocation = GLES30.glGetUniformLocation(program, "uShadows")
+        blacksLocation = GLES30.glGetUniformLocation(program, "uBlacks")
+        saturationLocation = GLES30.glGetUniformLocation(program, "uSaturation")
+        temperatureLocation = GLES30.glGetUniformLocation(program, "uTemperature")
+        tintLocation = GLES30.glGetUniformLocation(program, "uTint")
+        sharpenLocation = GLES30.glGetUniformLocation(program, "uSharpen")
+        clarityLocation = GLES30.glGetUniformLocation(program, "uClarity")
+        denoiseLocation = GLES30.glGetUniformLocation(program, "uDenoise")
+        vignetteLocation = GLES30.glGetUniformLocation(program, "uVignette")
         return program
     }
 
@@ -406,6 +548,28 @@ class TextureRenderer(private val eglCore: EglCore) {
             Mode.HLG_TO_SDR -> 2
         }
         GLES30.glUniform1i(modeLocation, modeValue)
+
+        val uniforms = adjustUniforms
+        GLES30.glUniform1i(hasAdjustLocation, if (uniforms.hasAdjustment) 1 else 0)
+        GLES30.glUniform1i(hasDetailLocation, if (uniforms.hasDetail) 1 else 0)
+        GLES30.glUniform2f(
+            texelSizeLocation,
+            if (videoWidth > 0) 1f / videoWidth else 0f,
+            if (videoHeight > 0) 1f / videoHeight else 0f,
+        )
+        GLES30.glUniform1f(exposureLocation, uniforms.exposure)
+        GLES30.glUniform1f(contrastLocation, uniforms.contrast)
+        GLES30.glUniform1f(brightnessLocation, uniforms.brightness)
+        GLES30.glUniform1f(highlightsLocation, uniforms.highlights)
+        GLES30.glUniform1f(shadowsLocation, uniforms.shadows)
+        GLES30.glUniform1f(blacksLocation, uniforms.blacks)
+        GLES30.glUniform1f(saturationLocation, uniforms.saturation)
+        GLES30.glUniform1f(temperatureLocation, uniforms.temperature)
+        GLES30.glUniform1f(tintLocation, uniforms.tint)
+        GLES30.glUniform1f(sharpenLocation, uniforms.sharpen)
+        GLES30.glUniform1f(clarityLocation, uniforms.clarity)
+        GLES30.glUniform1f(denoiseLocation, uniforms.noiseReduction)
+        GLES30.glUniform1f(vignetteLocation, uniforms.vignette)
 
         GLES30.glBindVertexArray(vertexArrayId)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, VERTEX_COUNT)

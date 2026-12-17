@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import com.videopreview.sdk.core.AdjustState
 import com.videopreview.sdk.core.HdrInfo
 import com.videopreview.sdk.core.HdrType
 import com.videopreview.sdk.preview.EglCore
@@ -75,6 +76,7 @@ class VideoExporter(private val context: Context) {
         muteAudio: Boolean = false,
         trimStartUs: Long = 0L,
         trimEndUs: Long = Long.MAX_VALUE,
+        adjust: AdjustState = AdjustState(),
         onProgress: ((Int) -> Unit)? = null,
     ): Result {
         val outputName = "VideoPreview_${
@@ -99,6 +101,7 @@ class VideoExporter(private val context: Context) {
                 startUs = startUs,
                 endUs = endUs,
                 muteAudio = muteAudio,
+                adjust = adjust,
                 allowHdr = true,
                 tempFile = tempFile,
                 outputName = outputName,
@@ -166,6 +169,7 @@ class VideoExporter(private val context: Context) {
         startUs: Long,
         endUs: Long,
         muteAudio: Boolean,
+        adjust: AdjustState,
         allowHdr: Boolean,
         tempFile: File,
         outputName: String,
@@ -173,14 +177,14 @@ class VideoExporter(private val context: Context) {
     ): Result {
         return try {
             reEncodeOnce(
-                sourceUri, source, startUs, endUs, muteAudio,
+                sourceUri, source, startUs, endUs, muteAudio, adjust,
                 allowHdr, tempFile, outputName, onProgress,
             )
         } catch (exception: Throwable) {
             if (allowHdr) {
                 Log.w(TAG, "HDR 导出失败，回退 SDR：${exception.message}", exception)
                 reEncodeOnce(
-                    sourceUri, source, startUs, endUs, muteAudio,
+                    sourceUri, source, startUs, endUs, muteAudio, adjust,
                     allowHdr = false, tempFile, outputName, onProgress,
                 )
             } else {
@@ -195,6 +199,7 @@ class VideoExporter(private val context: Context) {
         startUs: Long,
         endUs: Long,
         muteAudio: Boolean,
+        adjust: AdjustState,
         allowHdr: Boolean,
         tempFile: File,
         outputName: String,
@@ -242,6 +247,7 @@ class VideoExporter(private val context: Context) {
                 it.setVideoSize(source.width, source.height)
                 it.setRotation(source.rotation)
                 it.setHdrInfo(source.hdr)
+                it.setAdjustState(adjust)
                 it.setMode(
                     when {
                         useHdr -> TextureRenderer.Mode.HLG_PASSTHROUGH

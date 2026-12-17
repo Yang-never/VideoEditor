@@ -8,13 +8,18 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.videopreview.sdk.adjust.SmartAdjustAnalyzer
+import com.videopreview.sdk.core.AdjustState
 import com.videopreview.sdk.core.EditorState
 import com.videopreview.sdk.core.ExportState
 import com.videopreview.sdk.core.MediaMetadata
@@ -59,6 +64,9 @@ class PreviewActivity : AppCompatActivity() {
     private lateinit var exportButton: Button
     private lateinit var loopButton: Button
     private lateinit var thumbnailTrack: ThumbnailTrackView
+    private lateinit var adjustButton: Button
+    private lateinit var smartButton: Button
+    private lateinit var resetAdjustButton: Button
 
     private var editor: VideoEditor? = null
     private var displayName: String = ""
@@ -126,6 +134,9 @@ class PreviewActivity : AppCompatActivity() {
         exportButton = findViewById(R.id.exportButton)
         loopButton = findViewById(R.id.loopButton)
         thumbnailTrack = findViewById(R.id.thumbnailTrack)
+        adjustButton = findViewById(R.id.adjustButton)
+        smartButton = findViewById(R.id.smartButton)
+        resetAdjustButton = findViewById(R.id.resetAdjustButton)
 
         thumbnailTrack.setOnSeekListener { progress, isFinal ->
             dispatchSeek(progress, isFinal)
@@ -154,6 +165,15 @@ class PreviewActivity : AppCompatActivity() {
         exportButton.setOnClickListener {
             editor?.export()
         }
+        adjustButton.setOnClickListener {
+            showAdjustDialog()
+        }
+        smartButton.setOnClickListener {
+            applySmartAdjust()
+        }
+        resetAdjustButton.setOnClickListener {
+            editor?.resetAdjustments()
+        }
         playPauseButton.setText(R.string.btn_play)
         muteButton.setText(R.string.btn_mute)
         exportButton.setText(R.string.btn_export)
@@ -168,6 +188,109 @@ class PreviewActivity : AppCompatActivity() {
         editor?.seekTo(targetUs, isFinal)
         if (isFinal) {
             thumbnailTrack.setProgress(progress)
+        }
+    }
+
+    private data class AdjustSpec(
+        val labelRes: Int,
+        val min: Float,
+        val max: Float,
+        val read: (AdjustState) -> Float,
+        val write: (AdjustState, Float) -> AdjustState,
+    )
+
+    private fun showAdjustDialog() {
+        var state = editor?.state?.value?.adjust ?: AdjustState()
+        val density = resources.displayMetrics.density
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(
+                (20 * density).toInt(),
+                (8 * density).toInt(),
+                (20 * density).toInt(),
+                (8 * density).toInt(),
+            )
+        }
+        val scroll = ScrollView(this).apply { addView(panel) }
+
+        val specs = listOf(
+            AdjustSpec(R.string.adjust_contrast, -1f, 1f, { it.contrast }, { s, v -> s.copy(contrast = v) }),
+            AdjustSpec(R.string.adjust_brightness, -1f, 1f, { it.brightness }, { s, v -> s.copy(brightness = v) }),
+            AdjustSpec(R.string.adjust_exposure, -2f, 2f, { it.exposure }, { s, v -> s.copy(exposure = v) }),
+            AdjustSpec(R.string.adjust_highlights, -1f, 1f, { it.highlights }, { s, v -> s.copy(highlights = v) }),
+            AdjustSpec(R.string.adjust_shadows, -1f, 1f, { it.shadows }, { s, v -> s.copy(shadows = v) }),
+            AdjustSpec(R.string.adjust_blacks, -1f, 1f, { it.blacks }, { s, v -> s.copy(blacks = v) }),
+            AdjustSpec(R.string.adjust_saturation, -1f, 1f, { it.saturation }, { s, v -> s.copy(saturation = v) }),
+            AdjustSpec(R.string.adjust_temperature, -1f, 1f, { it.temperature }, { s, v -> s.copy(temperature = v) }),
+            AdjustSpec(R.string.adjust_tint, -1f, 1f, { it.tint }, { s, v -> s.copy(tint = v) }),
+            AdjustSpec(R.string.adjust_sharpen, 0f, 1f, { it.sharpen }, { s, v -> s.copy(sharpen = v) }),
+            AdjustSpec(R.string.adjust_clarity, 0f, 1f, { it.clarity }, { s, v -> s.copy(clarity = v) }),
+            AdjustSpec(R.string.adjust_denoise, 0f, 1f, { it.noiseReduction }, { s, v -> s.copy(noiseReduction = v) }),
+            AdjustSpec(R.string.adjust_vignette, -1f, 1f, { it.vignette }, { s, v -> s.copy(vignette = v) }),
+        )
+
+        for (spec in specs) {
+            val label = TextView(this).apply {
+                text = getString(spec.labelRes)
+                textSize = 13f
+                setPadding(0, (8 * density).toInt(), 0, 0)
+            }
+            val seekBar = SeekBar(this).apply {
+                max = 1000
+                val current = spec.read(state)
+                progress = (((current - spec.min) / (spec.max - spec.min)) * 1000f)
+                    .toInt()
+                    .coerceIn(0, 1000)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(
+                        bar: SeekBar?,
+                        progress: Int,
+                        fromUser: Boolean,
+                    ) {
+                        val value = spec.min + (spec.max - spec.min) * (progress / 1000f)
+                        state = spec.write(state, value).clamped()
+                        editor?.setAdjustments(state)
+                    }
+
+                    override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                    override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+                })
+            }
+            panel.addView(label)
+            panel.addView(seekBar)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.adjust_title)
+            .setView(scroll)
+            .setPositiveButton(R.string.adjust_done, null)
+            .setNeutralButton(R.string.btn_reset_adjust) { _, _ ->
+                editor?.resetAdjustments()
+            }
+            .show()
+    }
+
+    private fun applySmartAdjust() {
+        val source = currentSource ?: return
+        val positionUs = editor?.state?.value?.playback?.positionUs ?: 0L
+        smartButton.isEnabled = false
+        lifecycleScope.launch {
+            val analyzed = SmartAdjustAnalyzer(applicationContext).analyze(source.uri, positionUs)
+            smartButton.isEnabled = true
+            if (analyzed != null) {
+                editor?.setAdjustments(analyzed)
+                Toast.makeText(
+                    this@PreviewActivity,
+                    R.string.toast_smart_ok,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                Toast.makeText(
+                    this@PreviewActivity,
+                    R.string.toast_smart_failed,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
         }
     }
 

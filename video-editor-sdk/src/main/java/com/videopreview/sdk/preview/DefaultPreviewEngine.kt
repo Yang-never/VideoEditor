@@ -2,6 +2,7 @@ package com.videopreview.sdk.preview
 
 import android.content.Context
 import android.view.SurfaceHolder
+import com.videopreview.sdk.core.AdjustState
 import com.videopreview.sdk.core.AudioInfo
 import com.videopreview.sdk.core.MediaMetadata
 import com.videopreview.sdk.core.MediaSource
@@ -111,6 +112,10 @@ class DefaultPreviewEngine(
 
     override fun setLooping(enabled: Boolean) {
         pipeline.setLooping(enabled)
+    }
+
+    override fun setAdjustState(state: AdjustState) {
+        pipeline.setAdjustState(state)
     }
 
     override fun release() {

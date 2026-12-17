@@ -44,6 +44,8 @@ data class EditorState(
     val metadata: MediaMetadata? = null,
     val playback: PlaybackState = PlaybackState(),
     val trim: TimeRange = TimeRange.Full,
+    /** 当前调节参数（可叠加）。 */
+    val adjust: AdjustState = AdjustState(),
     /** 当前预览是否 HDR 直通。 */
     val previewHdr: PreviewHdrState = PreviewHdrState(),
     val export: ExportState = ExportState.Idle,
