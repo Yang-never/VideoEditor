@@ -3,6 +3,8 @@ package com.videopreview.sdk.editor
 import com.videopreview.sdk.core.EditorCommand
 import com.videopreview.sdk.core.EditorState
 import com.videopreview.sdk.core.ExportState
+import com.videopreview.sdk.core.FilterId
+import com.videopreview.sdk.core.FilterState
 import com.videopreview.sdk.core.PlaybackState
 import com.videopreview.sdk.core.PreviewHdrState
 import com.videopreview.sdk.core.MediaSource
@@ -11,6 +13,8 @@ import com.videopreview.sdk.exporting.ExportConfig
 import com.videopreview.sdk.exporting.ExportEngine
 import com.videopreview.sdk.exporting.ExportEvent
 import com.videopreview.sdk.exporting.ExportRequest
+import com.videopreview.sdk.filter.FilterThumbnail
+import com.videopreview.sdk.filter.FilterThumbnailEngine
 import com.videopreview.sdk.preview.PreviewEngine
 import com.videopreview.sdk.preview.PreviewEvent
 import com.videopreview.sdk.render.RenderEffect
@@ -55,6 +59,7 @@ class VideoEditor(
     exportEngine: ExportEngine? = null,
     thumbnailEngine: ThumbnailEngine? = null,
     initialState: EditorState = EditorState(),
+    filterThumbnailEngine: FilterThumbnailEngine? = null,
 ) {
 
     private val mutableState = MutableStateFlow(initialState)
@@ -68,6 +73,7 @@ class VideoEditor(
     private var previewEngine: PreviewEngine? = previewEngine
     private var exportEngine: ExportEngine? = exportEngine
     private var thumbnailEngine: ThumbnailEngine? = thumbnailEngine
+    private var filterThumbnailEngine: FilterThumbnailEngine? = filterThumbnailEngine
 
     private val renderEffects = mutableListOf<RenderEffect>()
 
@@ -79,6 +85,7 @@ class VideoEditor(
     init {
         bindPreview(previewEngine)
         applyRenderEffects()
+        applyFilters()
     }
 
     // ---------------------------------------------------------------------
@@ -114,6 +121,25 @@ class VideoEditor(
     fun export() {
         dispatch(EditorCommand.ExportClicked)
     }
+
+    fun toggleFilter(id: FilterId) {
+        dispatch(EditorCommand.FilterToggled(id))
+    }
+
+    fun setFilterIntensity(id: FilterId, intensity: Float) {
+        dispatch(EditorCommand.FilterIntensityChanged(id, intensity))
+    }
+
+    fun resetFilters() {
+        dispatch(EditorCommand.FiltersReset)
+    }
+
+    /** 非实时滤镜缩略图：取封面帧 + 单滤镜查表，不启动 GL。 */
+    suspend fun loadFilterThumbnails(
+        mediaSource: MediaSource,
+        ids: List<FilterId>,
+    ): List<FilterThumbnail> =
+        filterThumbnailEngine?.load(mediaSource, ids) ?: emptyList()
 
     fun attach(mediaSource: MediaSource) {
         source = mediaSource
@@ -181,6 +207,18 @@ class VideoEditor(
                     update { it.copy(trim = command.range.clampTo(it.durationUs)) }
                 }
 
+                is EditorCommand.FilterToggled -> {
+                    updateFilters { it.toggle(command.id) }
+                }
+
+                is EditorCommand.FilterIntensityChanged -> {
+                    updateFilters { it.setIntensity(command.id, command.intensity) }
+                }
+
+                EditorCommand.FiltersReset -> {
+                    updateFilters { FilterState.Empty }
+                }
+
                 EditorCommand.ExportClicked -> handleExportClicked()
                 is EditorCommand.ExportProgress -> {
                     update {
@@ -238,6 +276,7 @@ class VideoEditor(
 
     private fun handleMediaLoaded(command: EditorCommand.MediaLoaded) {
         val duration = command.metadata.durationUs
+        val isNewSource = state.value.source != command.source
         update {
             it.copy(
                 source = command.source,
@@ -246,10 +285,12 @@ class VideoEditor(
                     isLooping = it.playback.isLooping,
                 ),
                 trim = TimeRange.Full.clampTo(duration),
+                filters = if (isNewSource) FilterState.Empty else it.filters,
                 export = ExportState.Idle,
                 error = null,
             )
         }
+        applyFilters()
     }
 
     private fun handleTogglePlay() {
@@ -359,13 +400,14 @@ class VideoEditor(
             )
         }
 
-        startExport(mediaSource, current.trim, current.playback.isMuted)
+        startExport(mediaSource, current.trim, current.playback.isMuted, current.filters)
     }
 
     private fun startExport(
         mediaSource: MediaSource,
         range: TimeRange,
         muted: Boolean,
+        filters: FilterState,
     ) {
         val engine = exportEngine ?: return
 
@@ -376,7 +418,10 @@ class VideoEditor(
                     ExportRequest(
                         source = mediaSource,
                         range = range,
-                        config = ExportConfig(muteAudio = muted),
+                        config = ExportConfig(
+                            muteAudio = muted,
+                            filters = filters,
+                        ),
                     )
                 ).collect { event ->
                     when (event) {
@@ -478,6 +523,15 @@ class VideoEditor(
         val snapshot = renderEffects.sortedBy { it.order }
         previewEngine?.setRenderEffects(snapshot)
         exportEngine?.setRenderEffects(snapshot)
+    }
+
+    private fun updateFilters(block: (FilterState) -> FilterState) {
+        update { it.copy(filters = block(it.filters).normalized()) }
+        applyFilters()
+    }
+
+    private fun applyFilters() {
+        previewEngine?.setFilters(state.value.filters)
     }
 
     private fun onPreviewEvent(event: PreviewEvent) {

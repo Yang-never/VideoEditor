@@ -1,6 +1,7 @@
 package com.videopreview.sdk.exporting
 
 import android.net.Uri
+import com.videopreview.sdk.core.FilterState
 import com.videopreview.sdk.core.MediaSource
 import com.videopreview.sdk.core.TimeRange
 import com.videopreview.sdk.render.RenderEffect
@@ -23,6 +24,8 @@ data class ExportConfig(
     val frameRate: Int? = null,
     val bitrate: Int? = null,
     val muteAudio: Boolean = false,
+    /** 滤镜栈；空表示不启用 LUT。 */
+    val filters: FilterState = FilterState(),
 )
 
 data class ExportRequest(

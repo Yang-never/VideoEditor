@@ -46,6 +46,8 @@ data class EditorState(
     val trim: TimeRange = TimeRange.Full,
     /** 当前预览是否 HDR 直通。 */
     val previewHdr: PreviewHdrState = PreviewHdrState(),
+    /** 滤镜栈（按加入顺序叠加）。 */
+    val filters: FilterState = FilterState(),
     val export: ExportState = ExportState.Idle,
     val error: String? = null,
 ) {

@@ -32,6 +32,11 @@ sealed interface EditorCommand {
     /** 预览 HDR 直通状态变化。 */
     data class PreviewHdrChanged(val enabled: Boolean, val reason: String) : EditorCommand
 
+    /** 点击滤镜：未选中则加入栈，已选中则移除。 */
+    data class FilterToggled(val id: FilterId) : EditorCommand
+    data class FilterIntensityChanged(val id: FilterId, val intensity: Float) : EditorCommand
+    data object FiltersReset : EditorCommand
+
     data object ExportClicked : EditorCommand
     data class ExportProgress(val percent: Int) : EditorCommand
     data class ExportSucceeded(

@@ -25,6 +25,7 @@ class DefaultExportEngine(
                 muteAudio = request.config.muteAudio,
                 trimStartUs = request.range.startUs,
                 trimEndUs = request.range.endUs,
+                filters = request.config.filters,
                 onProgress = { percent ->
                     trySend(ExportEvent.Progress(percent))
                 }

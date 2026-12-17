@@ -59,6 +59,15 @@ class TextureRenderer(private val eglCore: EglCore) {
             out vec4 fragColor;
 
             uniform samplerExternalOES sTexture;
+            uniform sampler2D uLut0;
+            uniform sampler2D uLut1;
+            uniform sampler2D uLut2;
+            uniform sampler2D uLut3;
+            uniform float uLutMix0;
+            uniform float uLutMix1;
+            uniform float uLutMix2;
+            uniform float uLutMix3;
+            uniform int uLutCount;
             uniform mat4 uTextureMatrix;
             uniform int uRotation;
             uniform int uMode;
@@ -67,6 +76,9 @@ class TextureRenderer(private val eglCore: EglCore) {
             const float HLG_A = 0.17883277;
             const float HLG_B = 0.28466892;
             const float HLG_C = 0.55991073;
+            const float LUT_SIZE = 33.0;
+            const float LUT_TILES = 6.0;
+            const float LUT_IMAGE = 198.0;
 
             vec3 hlgInvOetf(vec3 v) {
                 v = clamp(v, 0.0, 1.0);
@@ -87,6 +99,43 @@ class TextureRenderer(private val eglCore: EglCore) {
                 return pow(c, vec3(1.0 / 2.2));
             }
 
+            vec2 lutCoord(vec2 rg, float slice) {
+                float tile = floor(slice);
+                float tileX = mod(tile, LUT_TILES);
+                float tileY = floor(tile / LUT_TILES);
+                vec2 pixel = vec2(tileX, tileY) * LUT_SIZE
+                    + rg * (LUT_SIZE - 1.0)
+                    + 0.5;
+                return pixel / LUT_IMAGE;
+            }
+
+            vec3 applyLut(sampler2D lut, vec3 c) {
+                c = clamp(c, 0.0, 1.0);
+                float blue = c.b * (LUT_SIZE - 1.0);
+                float b0 = floor(blue);
+                float b1 = min(b0 + 1.0, LUT_SIZE - 1.0);
+                float t = blue - b0;
+                vec3 c0 = texture(lut, lutCoord(c.rg, b0)).rgb;
+                vec3 c1 = texture(lut, lutCoord(c.rg, b1)).rgb;
+                return mix(c0, c1, t);
+            }
+
+            vec3 applyChain(vec3 c) {
+                if (uLutCount > 0) {
+                    c = mix(c, applyLut(uLut0, c), uLutMix0);
+                }
+                if (uLutCount > 1) {
+                    c = mix(c, applyLut(uLut1, c), uLutMix1);
+                }
+                if (uLutCount > 2) {
+                    c = mix(c, applyLut(uLut2, c), uLutMix2);
+                }
+                if (uLutCount > 3) {
+                    c = mix(c, applyLut(uLut3, c), uLutMix3);
+                }
+                return c;
+            }
+
             void main() {
                 vec2 d = vUv;
                 vec2 s;
@@ -102,6 +151,7 @@ class TextureRenderer(private val eglCore: EglCore) {
 
                 vec2 tex = (uTextureMatrix * vec4(s, 0.0, 1.0)).xy;
                 vec3 rgb = texture(sTexture, tex).rgb;
+                rgb = applyChain(rgb);
 
                 if (uMode == 2) {
                     fragColor = vec4(hlgToDisplay(hlgInvOetf(rgb)), 1.0);
@@ -128,6 +178,14 @@ class TextureRenderer(private val eglCore: EglCore) {
     private var rotationLocation = -1
     private var modeLocation = -1
     private var textureLocation = -1
+    private val lutLocations = IntArray(4) { -1 }
+    private val lutMixLocations = IntArray(4) { -1 }
+    private var lutCountLocation = -1
+
+    /** 4 个 LUT 采样槽；按滤镜栈顺序采样。 */
+    private val lutTextures = IntArray(4)
+    private val lutMixes = FloatArray(4)
+    private var lutCount = 0
 
     var surfaceTexture: SurfaceTexture? = null
         private set
@@ -190,6 +248,17 @@ class TextureRenderer(private val eglCore: EglCore) {
     fun setMode(mode: Mode) {
         this.mode = mode
         Log.i(TAG, "渲染模式：$mode")
+    }
+
+    /** 设置最多 4 层的 LUT 链；count=0 时禁用滤镜。 */
+    fun setLuts(textureIds: IntArray, intensities: FloatArray, count: Int) {
+        val safeCount = count.coerceIn(0, 4)
+        for (i in 0 until 4) {
+            lutTextures[i] = if (i < safeCount && i < textureIds.size) textureIds[i] else 0
+            lutMixes[i] = if (i < intensities.size) intensities[i].coerceIn(0f, 1f) else 1f
+        }
+        lutCount = safeCount
+        Log.i(TAG, "LUT 链：count=$lutCount, textures=${lutTextures.take(lutCount)}")
     }
 
     /** 显示方向尺寸（容器旋转后）。 */
@@ -338,6 +407,11 @@ class TextureRenderer(private val eglCore: EglCore) {
         rotationLocation = GLES30.glGetUniformLocation(program, "uRotation")
         modeLocation = GLES30.glGetUniformLocation(program, "uMode")
         textureLocation = GLES30.glGetUniformLocation(program, "sTexture")
+        lutCountLocation = GLES30.glGetUniformLocation(program, "uLutCount")
+        for (i in 0 until 4) {
+            lutLocations[i] = GLES30.glGetUniformLocation(program, "uLut$i")
+            lutMixLocations[i] = GLES30.glGetUniformLocation(program, "uLutMix$i")
+        }
         return program
     }
 
@@ -394,6 +468,18 @@ class TextureRenderer(private val eglCore: EglCore) {
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
         GLES30.glUniform1i(textureLocation, 0)
 
+        for (i in 0 until 4) {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE1 + i)
+            GLES30.glBindTexture(
+                GLES30.GL_TEXTURE_2D,
+                if (i < lutCount) lutTextures[i] else 0
+            )
+            GLES30.glUniform1i(lutLocations[i], 1 + i)
+            GLES30.glUniform1f(lutMixLocations[i], lutMixes[i])
+        }
+        GLES30.glUniform1i(lutCountLocation, lutCount)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+
         GLES30.glUniformMatrix4fv(textureMatrixLocation, 1, false, textureMatrix, 0)
 
         val totalRotation = sourceRotationSteps * 90
@@ -411,6 +497,11 @@ class TextureRenderer(private val eglCore: EglCore) {
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, VERTEX_COUNT)
         GLES30.glBindVertexArray(0)
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
+        for (i in 0 until 4) {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE1 + i)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        }
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
     }
 
     private fun rotationFromTextureMatrix(): Int {

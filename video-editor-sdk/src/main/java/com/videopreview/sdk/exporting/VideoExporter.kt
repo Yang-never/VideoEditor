@@ -14,8 +14,11 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import com.videopreview.sdk.core.FilterState
 import com.videopreview.sdk.core.HdrInfo
 import com.videopreview.sdk.core.HdrType
+import com.videopreview.sdk.filter.LutRepository
+import com.videopreview.sdk.filter.LutTexture
 import com.videopreview.sdk.preview.EglCore
 import com.videopreview.sdk.preview.TextureRenderer
 import java.io.File
@@ -75,6 +78,7 @@ class VideoExporter(private val context: Context) {
         muteAudio: Boolean = false,
         trimStartUs: Long = 0L,
         trimEndUs: Long = Long.MAX_VALUE,
+        filters: FilterState = FilterState(),
         onProgress: ((Int) -> Unit)? = null,
     ): Result {
         val outputName = "VideoPreview_${
@@ -99,6 +103,7 @@ class VideoExporter(private val context: Context) {
                 startUs = startUs,
                 endUs = endUs,
                 muteAudio = muteAudio,
+                filters = filters,
                 allowHdr = true,
                 tempFile = tempFile,
                 outputName = outputName,
@@ -166,6 +171,7 @@ class VideoExporter(private val context: Context) {
         startUs: Long,
         endUs: Long,
         muteAudio: Boolean,
+        filters: FilterState,
         allowHdr: Boolean,
         tempFile: File,
         outputName: String,
@@ -173,14 +179,14 @@ class VideoExporter(private val context: Context) {
     ): Result {
         return try {
             reEncodeOnce(
-                sourceUri, source, startUs, endUs, muteAudio,
+                sourceUri, source, startUs, endUs, muteAudio, filters,
                 allowHdr, tempFile, outputName, onProgress,
             )
         } catch (exception: Throwable) {
             if (allowHdr) {
                 Log.w(TAG, "HDR 导出失败，回退 SDR：${exception.message}", exception)
                 reEncodeOnce(
-                    sourceUri, source, startUs, endUs, muteAudio,
+                    sourceUri, source, startUs, endUs, muteAudio, filters,
                     allowHdr = false, tempFile, outputName, onProgress,
                 )
             } else {
@@ -195,6 +201,7 @@ class VideoExporter(private val context: Context) {
         startUs: Long,
         endUs: Long,
         muteAudio: Boolean,
+        filters: FilterState,
         allowHdr: Boolean,
         tempFile: File,
         outputName: String,
@@ -231,6 +238,7 @@ class VideoExporter(private val context: Context) {
         var muxer: MediaMuxer? = null
         var renderer: TextureRenderer? = null
         var encoderEglSurface: android.opengl.EGLSurface? = null
+        val lutTextures = mutableListOf<LutTexture>()
 
         try {
             extractor.setDataSource(context, sourceUri, null)
@@ -251,6 +259,22 @@ class VideoExporter(private val context: Context) {
                 )
             }
             renderer = videoRenderer
+
+            val filterLayers = filters.layers.take(FilterState.MAX_LAYERS)
+            if (filterLayers.isNotEmpty()) {
+                val repository = LutRepository(context)
+                val textureIds = IntArray(filterLayers.size)
+                val intensities = FloatArray(filterLayers.size)
+                filterLayers.forEachIndexed { index, layer ->
+                    val texture = LutTexture()
+                    texture.upload(repository.get(layer.id))
+                    lutTextures.add(texture)
+                    textureIds[index] = texture.textureId
+                    intensities[index] = layer.intensity
+                }
+                videoRenderer.setLuts(textureIds, intensities, filterLayers.size)
+                Log.i(TAG, "导出滤镜：${filters.summary}")
+            }
 
             decoder = MediaCodec.createDecoderByType(source.mime).also {
                 it.configure(source.format, videoRenderer.inputSurface, null, 0)
@@ -338,6 +362,7 @@ class VideoExporter(private val context: Context) {
             runCatching { decoder?.stop() }
             runCatching { decoder?.release() }
             runCatching { renderer?.release() }
+            lutTextures.forEach { texture -> runCatching { texture.release() } }
             encoderEglSurface?.let { surface ->
                 runCatching { eglCore.releaseSurface(surface) }
             }

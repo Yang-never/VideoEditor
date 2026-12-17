@@ -1,5 +1,6 @@
 package com.videopreview.sdk.preview
 
+import com.videopreview.sdk.core.FilterState
 import com.videopreview.sdk.core.MediaMetadata
 import com.videopreview.sdk.core.MediaSource
 import com.videopreview.sdk.render.RenderEffect
@@ -34,6 +35,9 @@ interface PreviewEngine {
 
     /** 预览和导出共用同一组渲染效果；默认实现忽略。 */
     fun setRenderEffects(effects: List<RenderEffect>) = Unit
+
+    /** 滤镜栈；默认实现忽略。 */
+    fun setFilters(filters: FilterState) = Unit
 
     fun release()
 }

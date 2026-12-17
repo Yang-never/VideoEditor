@@ -16,8 +16,11 @@ import android.view.SurfaceHolder
 import com.videopreview.sdk.preview.EglCore
 import com.videopreview.sdk.preview.TextureRenderer
 import com.videopreview.sdk.core.AudioInfo
+import com.videopreview.sdk.core.FilterState
 import com.videopreview.sdk.core.HdrInfo
 import com.videopreview.sdk.core.HdrType
+import com.videopreview.sdk.filter.LutRepository
+import com.videopreview.sdk.filter.LutTexture
 import com.videopreview.sdk.preview.AudioPlayer
 import com.videopreview.sdk.preview.VideoDecoder
 import com.videopreview.sdk.core.VideoInfo
@@ -93,6 +96,12 @@ class PreviewPipeline(
     /** 当前窗口面是否用 HDR 色彩空间创建。 */
     private var surfaceHdrMode = false
 
+    @Volatile
+    private var filters = FilterState()
+
+    private val lutRepository = LutRepository(appContext)
+    private val lutTextures = List(FilterState.MAX_LAYERS) { LutTexture() }
+
     private var firstFrameNotified = false
 
     init {
@@ -129,6 +138,34 @@ class PreviewPipeline(
         renderHandler.post {
             textureRenderer?.setHdrInfo(info)
         }
+    }
+
+    /** 滤镜栈变化：在渲染线程合成 LUT 并上传。 */
+    fun setFilters(filters: FilterState) {
+        this.filters = filters
+        renderHandler.post {
+            if (!isReleased) {
+                applyFiltersNow()
+            }
+        }
+    }
+
+    private fun applyFiltersNow() {
+        val renderer = textureRenderer ?: return
+        val layers = filters.layers.take(FilterState.MAX_LAYERS)
+        if (layers.isEmpty()) {
+            renderer.setLuts(IntArray(0), FloatArray(0), 0)
+            return
+        }
+        val textures = IntArray(layers.size)
+        val intensities = FloatArray(layers.size)
+        layers.forEachIndexed { index, layer ->
+            lutTextures[index].upload(lutRepository.get(layer.id))
+            textures[index] = lutTextures[index].textureId
+            intensities[index] = layer.intensity
+        }
+        renderer.setLuts(textures, intensities, layers.size)
+        Log.i(TAG, "滤镜 LUT 链已更新：${filters.summary}")
     }
 
     fun seekTo(positionUs: Long) {
@@ -192,6 +229,7 @@ class PreviewPipeline(
 
             textureRenderer?.release()
             textureRenderer = null
+            lutTextures.forEach { it.release() }
 
             core?.releaseSurface(windowEglSurface)
             windowEglSurface = EGL14.EGL_NO_SURFACE
@@ -254,6 +292,7 @@ class PreviewPipeline(
             renderer.setVideoSize(info.width, info.height)
             renderer.setRotation(info.rotationDegrees)
             renderer.setHdrInfo(info.hdr)
+            applyFiltersNow()
 
             val wantHdrPreview = info.hdr.type == HdrType.HLG &&
                 core.isTenBit &&

@@ -69,6 +69,10 @@ class MainActivity : AppCompatActivity() {
                         PreviewActivity.EXTRA_AUTO_EXPORT,
                         intent.getBooleanExtra(PreviewActivity.EXTRA_AUTO_EXPORT, false),
                     )
+                    putExtra(
+                        PreviewActivity.EXTRA_AUTO_FILTERS,
+                        intent.getStringExtra(PreviewActivity.EXTRA_AUTO_FILTERS),
+                    )
                 }
             )
             finish()

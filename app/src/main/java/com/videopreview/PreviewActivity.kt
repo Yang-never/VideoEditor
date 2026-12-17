@@ -1,13 +1,20 @@
 package com.videopreview
 
 import android.app.AlertDialog
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -17,12 +24,16 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.videopreview.sdk.core.EditorState
 import com.videopreview.sdk.core.ExportState
+import com.videopreview.sdk.core.FilterId
+import com.videopreview.sdk.core.FilterState
 import com.videopreview.sdk.core.MediaMetadata
 import com.videopreview.sdk.core.MediaSource
 import com.videopreview.sdk.core.PreviewHdrState
 import com.videopreview.sdk.core.TimeRange
 import com.videopreview.sdk.editor.VideoEditor
 import com.videopreview.sdk.exporting.DefaultExportEngine
+import com.videopreview.sdk.filter.DefaultFilterThumbnailEngine
+import com.videopreview.sdk.filter.FilterThumbnail
 import com.videopreview.sdk.preview.DefaultPreviewEngine
 import com.videopreview.sdk.preview.VideoPreviewView
 import com.videopreview.sdk.thumbnail.DefaultThumbnailEngine
@@ -49,6 +60,9 @@ class PreviewActivity : AppCompatActivity() {
         const val EXTRA_VIDEO_NAME = "extra_video_name"
         /** 自动化自检：加载完成后自动导出一次。 */
         const val EXTRA_AUTO_EXPORT = "extra_auto_export"
+
+        /** 自动化自检：逗号分隔的滤镜 assetName，加载后自动应用。 */
+        const val EXTRA_AUTO_FILTERS = "extra_auto_filters"
     }
 
     private lateinit var surfaceView: VideoPreviewView
@@ -71,6 +85,14 @@ class PreviewActivity : AppCompatActivity() {
     private var exportProgressText: TextView? = null
     private var previewHdrState = PreviewHdrState()
     private var autoExportTriggered = false
+
+    private lateinit var filterStrip: LinearLayout
+    private lateinit var filterResetButton: Button
+    private var filterThumbnails: Map<FilterId, Bitmap> = emptyMap()
+    private var filterThumbJob: Job? = null
+    private var filterSourceUri: Uri? = null
+    private var autoFiltersApplied = false
+    private var lastFilterSummary = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -96,6 +118,7 @@ class PreviewActivity : AppCompatActivity() {
             previewEngine = DefaultPreviewEngine(this, surfaceView.holder),
             exportEngine = DefaultExportEngine(applicationContext),
             thumbnailEngine = DefaultThumbnailEngine(applicationContext),
+            filterThumbnailEngine = DefaultFilterThumbnailEngine(applicationContext),
         )
         this.editor = editor
 
@@ -126,6 +149,13 @@ class PreviewActivity : AppCompatActivity() {
         exportButton = findViewById(R.id.exportButton)
         loopButton = findViewById(R.id.loopButton)
         thumbnailTrack = findViewById(R.id.thumbnailTrack)
+        filterStrip = findViewById(R.id.filterStrip)
+        filterResetButton = findViewById(R.id.filterResetButton)
+
+        filterResetButton.setOnClickListener {
+            editor?.resetFilters()
+        }
+        buildFilterStrip()
 
         thumbnailTrack.setOnSeekListener { progress, isFinal ->
             dispatchSeek(progress, isFinal)
@@ -160,6 +190,134 @@ class PreviewActivity : AppCompatActivity() {
         loopButton.setText(R.string.btn_loop_on)
         muteButton.isEnabled = false
         exportButton.isEnabled = false
+        filterResetButton.isEnabled = false
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+
+    private fun buildFilterStrip() {
+        filterStrip.removeAllViews()
+        FilterState.All.forEach { id ->
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(dp(74), dp(96)).apply {
+                    marginEnd = dp(6)
+                }
+                setPadding(dp(2), dp(2), dp(2), dp(2))
+            }
+
+            val frame = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(66), dp(66))
+            }
+            val image = ImageView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                )
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setBackgroundColor(Color.rgb(40, 40, 40))
+                filterThumbnails[id]?.let { setImageBitmap(it) }
+            }
+            val badge = TextView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(dp(18), dp(18)).apply {
+                    gravity = Gravity.TOP or Gravity.END
+                    topMargin = dp(2)
+                    marginEnd = dp(2)
+                }
+                gravity = Gravity.CENTER
+                textSize = 9f
+                setTextColor(Color.BLACK)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.rgb(255, 193, 7))
+                }
+                visibility = View.GONE
+            }
+            frame.addView(image)
+            frame.addView(badge)
+
+            val label = TextView(this).apply {
+                text = id.label
+                textSize = 10f
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setTextColor(Color.WHITE)
+                setPadding(0, dp(3), 0, 0)
+            }
+            item.addView(frame)
+            item.addView(label)
+            item.tag = id
+            item.setOnClickListener {
+                val filters = editor?.state?.value?.filters ?: FilterState.Empty
+                if (!filters.contains(id) && filters.layers.size >= FilterState.MAX_LAYERS) {
+                    Toast.makeText(
+                        this@PreviewActivity,
+                        R.string.filter_limit,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    return@setOnClickListener
+                }
+                editor?.toggleFilter(id)
+            }
+            filterStrip.addView(item)
+        }
+        updateFilterSelection(editor?.state?.value?.filters ?: FilterState.Empty)
+    }
+
+    private fun updateFilterSelection(filters: FilterState) {
+        for (index in 0 until filterStrip.childCount) {
+            val item = filterStrip.getChildAt(index)
+            val id = item.tag as? FilterId ?: continue
+            val frame = item as? android.view.ViewGroup
+            val frameView = frame?.getChildAt(0) as? FrameLayout ?: continue
+            val badge = frameView.getChildAt(1) as? TextView ?: continue
+            val layerIndex = filters.layers.indexOfFirst { it.id == id }
+            val selected = layerIndex >= 0
+            badge.visibility = if (selected) View.VISIBLE else View.GONE
+            badge.text = if (selected) (layerIndex + 1).toString() else ""
+            frameView.background = GradientDrawable().apply {
+                cornerRadius = dp(6).toFloat()
+                setColor(Color.TRANSPARENT)
+                setStroke(
+                    dp(2),
+                    if (selected) Color.rgb(255, 193, 7) else Color.rgb(80, 80, 80),
+                )
+            }
+        }
+    }
+
+    private fun loadFilterThumbnails(source: MediaSource) {
+        filterThumbJob?.cancel()
+        filterThumbJob = lifecycleScope.launch {
+            val thumbnails = runCatching {
+                editor?.loadFilterThumbnails(source, FilterState.All) ?: emptyList()
+            }.getOrDefault(emptyList())
+            if (isFinishing || isDestroyed) {
+                thumbnails.forEach { it.bitmap.recycle() }
+                return@launch
+            }
+            filterThumbnails.values.forEach { if (!it.isRecycled) it.recycle() }
+            filterThumbnails = thumbnails.associate { it.id to it.bitmap }
+            buildFilterStrip()
+        }
+    }
+
+    private fun applyAutoFilters() {
+        val raw = intent.getStringExtra(EXTRA_AUTO_FILTERS) ?: return
+        raw.split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .forEach { token ->
+                val id = FilterState.All.firstOrNull {
+                    it.assetName.equals(token, ignoreCase = true) ||
+                        it.name.equals(token, ignoreCase = true)
+                } ?: return@forEach
+                if (editor?.state?.value?.filters?.contains(id) != true) {
+                    editor?.toggleFilter(id)
+                }
+            }
     }
 
     private fun dispatchSeek(progress: Float, isFinal: Boolean) {
@@ -185,6 +343,23 @@ class PreviewActivity : AppCompatActivity() {
         }
         if (metadata != null && state.previewHdr != previewHdrState) {
             previewHdrState = state.previewHdr
+            renderInfoText(metadata)
+        }
+        if (metadata != null && filterSourceUri != currentSource?.uri) {
+            filterSourceUri = currentSource?.uri
+            currentSource?.let { loadFilterThumbnails(it) }
+        }
+        updateFilterSelection(state.filters)
+        filterResetButton.isEnabled = state.filters.isActive
+        if (metadata != null &&
+            !autoFiltersApplied &&
+            !intent.getStringExtra(EXTRA_AUTO_FILTERS).isNullOrEmpty()
+        ) {
+            autoFiltersApplied = true
+            applyAutoFilters()
+        }
+        if (metadata != null && state.filters.summary != lastFilterSummary) {
+            lastFilterSummary = state.filters.summary
             renderInfoText(metadata)
         }
         if (metadata != null &&
@@ -360,7 +535,13 @@ class PreviewActivity : AppCompatActivity() {
             previewHdrState.enabled -> getString(R.string.info_preview_hdr, previewHdrState.reason)
             else -> getString(R.string.info_preview_sdr, previewHdrState.reason)
         }
-        infoText.text = infoText.text.toString() + hdrLine + previewLine
+        val filters = editor?.state?.value?.filters ?: FilterState.Empty
+        val filterLine = "\n" + if (filters.isActive) {
+            getString(R.string.filter_prefix, filters.summary)
+        } else {
+            getString(R.string.filter_none)
+        }
+        infoText.text = infoText.text.toString() + hdrLine + previewLine + filterLine
     }
 
     private fun formatDuration(durationUs: Long): String {
@@ -399,6 +580,10 @@ class PreviewActivity : AppCompatActivity() {
         dismissExportDialog()
         thumbnailJob?.cancel()
         thumbnailJob = null
+        filterThumbJob?.cancel()
+        filterThumbJob = null
+        filterThumbnails.values.forEach { if (!it.isRecycled) it.recycle() }
+        filterThumbnails = emptyMap()
         editor?.cancelThumbnails()
         if (this::thumbnailTrack.isInitialized) {
             thumbnailTrack.release()
