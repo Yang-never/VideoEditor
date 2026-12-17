@@ -11,6 +11,9 @@ sealed interface PreviewEvent {
     data class FirstFrame(val source: MediaSource) : PreviewEvent
     data class Ended(val source: MediaSource) : PreviewEvent
     data class Error(val message: String, val cause: Throwable? = null) : PreviewEvent
+
+    /** 预览是否走 HDR 直通；reason 用于界面提示。 */
+    data class HdrPreviewMode(val enabled: Boolean, val reason: String) : PreviewEvent
 }
 
 /**

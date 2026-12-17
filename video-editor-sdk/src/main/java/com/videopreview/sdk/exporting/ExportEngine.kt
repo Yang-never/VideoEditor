@@ -17,23 +17,11 @@ enum class EncoderPreference {
     SOFTWARE,
 }
 
-/** 归一化裁剪矩形，0..1；null 表示完整画面。 */
-data class CropRect(
-    val left: Float,
-    val top: Float,
-    val right: Float,
-    val bottom: Float,
-) {
-    val width: Float get() = (right - left).coerceAtLeast(0f)
-    val height: Float get() = (bottom - top).coerceAtLeast(0f)
-}
-
 data class ExportConfig(
     val videoCodec: VideoCodec = VideoCodec.H264,
     val encoderPreference: EncoderPreference = EncoderPreference.AUTO,
     val frameRate: Int? = null,
     val bitrate: Int? = null,
-    val crop: CropRect? = null,
     val muteAudio: Boolean = false,
 )
 
@@ -49,6 +37,8 @@ sealed interface ExportEvent {
     data class Success(
         val uri: Uri,
         val displayPath: String,
+        val hdrPreserved: Boolean = false,
+        val hdrToneMappedToSdr: Boolean = false,
     ) : ExportEvent
     data class Failed(val message: String, val cause: Throwable? = null) : ExportEvent
 }

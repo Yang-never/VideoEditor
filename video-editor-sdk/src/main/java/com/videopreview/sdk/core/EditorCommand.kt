@@ -29,11 +29,16 @@ sealed interface EditorCommand {
 
     data class TrimChanged(val range: TimeRange) : EditorCommand
 
+    /** 预览 HDR 直通状态变化。 */
+    data class PreviewHdrChanged(val enabled: Boolean, val reason: String) : EditorCommand
+
     data object ExportClicked : EditorCommand
     data class ExportProgress(val percent: Int) : EditorCommand
     data class ExportSucceeded(
         val uri: android.net.Uri,
         val displayPath: String,
+        val hdrPreserved: Boolean = false,
+        val hdrToneMappedToSdr: Boolean = false,
     ) : EditorCommand
 
     data class ExportFailed(val message: String) : EditorCommand

@@ -33,6 +33,8 @@ class DefaultExportEngine(
                 ExportEvent.Success(
                     uri = result.uri,
                     displayPath = result.displayPath,
+                    hdrPreserved = result.hdrPreserved,
+                    hdrToneMappedToSdr = result.hdrToneMappedToSdr,
                 )
             )
         } catch (exception: Throwable) {

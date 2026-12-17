@@ -19,6 +19,7 @@ import com.videopreview.sdk.core.EditorState
 import com.videopreview.sdk.core.ExportState
 import com.videopreview.sdk.core.MediaMetadata
 import com.videopreview.sdk.core.MediaSource
+import com.videopreview.sdk.core.PreviewHdrState
 import com.videopreview.sdk.core.TimeRange
 import com.videopreview.sdk.editor.VideoEditor
 import com.videopreview.sdk.exporting.DefaultExportEngine
@@ -46,6 +47,8 @@ class PreviewActivity : AppCompatActivity() {
         private const val TAG = "PreviewActivity"
         const val EXTRA_VIDEO_URI = "extra_video_uri"
         const val EXTRA_VIDEO_NAME = "extra_video_name"
+        /** 自动化自检：加载完成后自动导出一次。 */
+        const val EXTRA_AUTO_EXPORT = "extra_auto_export"
     }
 
     private lateinit var surfaceView: VideoPreviewView
@@ -66,6 +69,8 @@ class PreviewActivity : AppCompatActivity() {
     private var exportDialog: AlertDialog? = null
     private var exportProgressBar: ProgressBar? = null
     private var exportProgressText: TextView? = null
+    private var previewHdrState = PreviewHdrState()
+    private var autoExportTriggered = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -177,6 +182,17 @@ class PreviewActivity : AppCompatActivity() {
             renderInfoText(metadata)
             errorText.visibility = View.GONE
             thumbnailTrack.post { loadThumbnails(metadata) }
+        }
+        if (metadata != null && state.previewHdr != previewHdrState) {
+            previewHdrState = state.previewHdr
+            renderInfoText(metadata)
+        }
+        if (metadata != null &&
+            intent.getBooleanExtra(EXTRA_AUTO_EXPORT, false) &&
+            !autoExportTriggered
+        ) {
+            autoExportTriggered = true
+            thumbnailTrack.postDelayed({ editor?.export() }, 1500L)
         }
 
         val duration = metadata?.durationUs ?: 0L
@@ -333,6 +349,18 @@ class PreviewActivity : AppCompatActivity() {
         }
         infoText.text = if (displayName.isEmpty()) body + audioBody
         else getString(R.string.info_name_prefix, displayName) + body + audioBody
+
+        val hdrLine = "\n" + getString(
+            R.string.info_hdr,
+            metadata.hdr.label,
+            metadata.hdr.bitDepth,
+        )
+        val previewLine = "\n" + when {
+            previewHdrState.reason.isEmpty() -> getString(R.string.info_preview_detecting)
+            previewHdrState.enabled -> getString(R.string.info_preview_hdr, previewHdrState.reason)
+            else -> getString(R.string.info_preview_sdr, previewHdrState.reason)
+        }
+        infoText.text = infoText.text.toString() + hdrLine + previewLine
     }
 
     private fun formatDuration(durationUs: Long): String {

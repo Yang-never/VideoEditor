@@ -2,17 +2,22 @@ package com.videopreview.sdk.preview
 
 import android.content.Context
 import android.graphics.SurfaceTexture
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.opengl.EGL14
 import android.opengl.EGLSurface
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
+import android.view.Display
 import android.view.Surface
 import android.view.SurfaceHolder
 import com.videopreview.sdk.preview.EglCore
 import com.videopreview.sdk.preview.TextureRenderer
 import com.videopreview.sdk.core.AudioInfo
+import com.videopreview.sdk.core.HdrInfo
+import com.videopreview.sdk.core.HdrType
 import com.videopreview.sdk.preview.AudioPlayer
 import com.videopreview.sdk.preview.VideoDecoder
 import com.videopreview.sdk.core.VideoInfo
@@ -41,6 +46,9 @@ class PreviewPipeline(
         fun onFirstFrameShown()
         fun onPlaybackEnded()
         fun onPipelineError(message: String)
+
+        /** 预览是否走 HDR 直通；false 时是 SDR tone map。 */
+        fun onHdrPreviewMode(enabled: Boolean, reason: String) = Unit
     }
 
     companion object {
@@ -75,6 +83,16 @@ class PreviewPipeline(
     @Volatile
     private var isLooping = true
 
+    @Volatile
+    private var hdrInfo = HdrInfo()
+
+    /** 预览是否走 HDR 直通（BT.2020/HLG 窗口 + shader 直通）。 */
+    @Volatile
+    private var hdrPreviewEnabled = false
+
+    /** 当前窗口面是否用 HDR 色彩空间创建。 */
+    private var surfaceHdrMode = false
+
     private var firstFrameNotified = false
 
     init {
@@ -104,6 +122,13 @@ class PreviewPipeline(
 
     fun setMuted(muted: Boolean) {
         audioPlayer?.setMuted(muted)
+    }
+
+    fun setHdrInfo(info: HdrInfo) {
+        hdrInfo = info
+        renderHandler.post {
+            textureRenderer?.setHdrInfo(info)
+        }
     }
 
     fun seekTo(positionUs: Long) {
@@ -189,7 +214,7 @@ class PreviewPipeline(
         }
 
         try {
-            val core = EglCore()
+            val core = EglCore(preferTenBit = true)
             core.makeCurrentOffscreen()
             eglCore = core
 
@@ -228,13 +253,46 @@ class PreviewPipeline(
             val info = decoder.prepare()
             renderer.setVideoSize(info.width, info.height)
             renderer.setRotation(info.rotationDegrees)
+            renderer.setHdrInfo(info.hdr)
+
+            val wantHdrPreview = info.hdr.type == HdrType.HLG &&
+                core.isTenBit &&
+                core.supportsBt2020Hlg &&
+                displaySupportsHlg()
+            hdrPreviewEnabled = wantHdrPreview
+            renderer.setMode(
+                when {
+                    wantHdrPreview -> TextureRenderer.Mode.HLG_PASSTHROUGH
+                    info.hdr.isHdr -> TextureRenderer.Mode.HLG_TO_SDR
+                    else -> TextureRenderer.Mode.SDR
+                }
+            )
+            hdrInfo = info.hdr
             decoder.isLooping = isLooping
             decoder.start(startPaused = !autoPlay)
+
+            // 如果 surfaceCreated 提前用 SDR 窗口面建好了，这里按 HDR 结论重建
+            if (windowEglSurface != EGL14.EGL_NO_SURFACE && surfaceHdrMode != wantHdrPreview) {
+                runCatching { core.makeCurrentOffscreen() }
+                core.releaseSurface(windowEglSurface)
+                windowEglSurface = EGL14.EGL_NO_SURFACE
+            }
 
             // Surface ② 可能比 start 先到，这里补建窗口面
             attachWindowSurface()
 
-            Log.i(TAG, "预览启动完成")
+            listener?.onHdrPreviewMode(
+                hdrPreviewEnabled,
+                when {
+                    hdrPreviewEnabled -> "BT.2020/HLG 直通"
+                    info.hdr.type != HdrType.HLG -> "源不是 HLG"
+                    !core.isTenBit -> "无 10bit EGLConfig"
+                    !core.supportsBt2020Hlg -> "EGL 不支持 BT2020_HLG"
+                    else -> "屏幕不支持 HLG"
+                }
+            )
+
+            Log.i(TAG, "预览启动完成，HDR 直通=$hdrPreviewEnabled")
         } catch (exception: Throwable) {
             Log.e(TAG, "启动预览失败", exception)
             audioPlayer?.release()
@@ -380,20 +438,57 @@ class PreviewPipeline(
         }
 
         try {
-            val eglSurface = core.createWindowSurface(surface)
+            val expectedHdr = hdrPreviewEnabled
+            var useHdr = expectedHdr
+            val eglSurface = try {
+                core.createWindowSurface(surface, useHdr)
+            } catch (exception: Throwable) {
+                if (!useHdr) {
+                    throw exception
+                }
+                Log.w(TAG, "BT2020_HLG 窗口面创建失败，回退 SDR", exception)
+                useHdr = false
+                hdrPreviewEnabled = false
+                textureRenderer?.setMode(
+                    if (hdrInfo.isHdr) TextureRenderer.Mode.HLG_TO_SDR
+                    else TextureRenderer.Mode.SDR
+                )
+                core.createWindowSurface(surface, false)
+            }
+
+            surfaceHdrMode = useHdr
             windowEglSurface = eglSurface
             core.makeCurrent(eglSurface)
 
             val width = core.querySurfaceWidth(eglSurface)
             val height = core.querySurfaceHeight(eglSurface)
-            Log.i(TAG, "窗口 EGLSurface 就绪：${width}x$height")
+            Log.i(TAG, "窗口 EGLSurface 就绪：${width}x$height，HDR=$useHdr")
 
-            // Surface 重建后先重画最后一帧，避免后台回来时 SurfaceView 缓冲为空
             textureRenderer?.redrawLastFrame(eglSurface)
+
+            if (expectedHdr && !useHdr) {
+                listener?.onHdrPreviewMode(false, "HDR 窗口面创建失败，已回退 SDR")
+            }
         } catch (exception: Throwable) {
             Log.e(TAG, "创建窗口 EGLSurface 失败", exception)
             listener?.onPipelineError("创建窗口 EGLSurface 失败：${exception.message}")
         }
+    }
+
+    /** 屏幕是否声明支持 HLG HDR 显示。 */
+    private fun displaySupportsHlg(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return false
+        }
+        return runCatching {
+            val manager = appContext.getSystemService(
+                Context.DISPLAY_SERVICE
+            ) as DisplayManager
+            val display = manager.getDisplay(Display.DEFAULT_DISPLAY) ?: return false
+            display.hdrCapabilities
+                ?.supportedHdrTypes
+                ?.contains(Display.HdrCapabilities.HDR_TYPE_HLG) == true
+        }.getOrDefault(false)
     }
 
     // ------------------------------------------------------------ 每帧

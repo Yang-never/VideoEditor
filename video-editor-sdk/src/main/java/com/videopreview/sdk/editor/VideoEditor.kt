@@ -4,6 +4,7 @@ import com.videopreview.sdk.core.EditorCommand
 import com.videopreview.sdk.core.EditorState
 import com.videopreview.sdk.core.ExportState
 import com.videopreview.sdk.core.PlaybackState
+import com.videopreview.sdk.core.PreviewHdrState
 import com.videopreview.sdk.core.MediaSource
 import com.videopreview.sdk.core.TimeRange
 import com.videopreview.sdk.exporting.ExportConfig
@@ -165,6 +166,17 @@ class VideoEditor(
                     }
                 }
 
+                is EditorCommand.PreviewHdrChanged -> {
+                    update {
+                        it.copy(
+                            previewHdr = PreviewHdrState(
+                                enabled = command.enabled,
+                                reason = command.reason,
+                            )
+                        )
+                    }
+                }
+
                 is EditorCommand.TrimChanged -> {
                     update { it.copy(trim = command.range.clampTo(it.durationUs)) }
                 }
@@ -186,10 +198,17 @@ class VideoEditor(
                             export = ExportState.Success(
                                 uri = command.uri,
                                 displayPath = command.displayPath,
+                                hdrPreserved = command.hdrPreserved,
+                                hdrToneMappedToSdr = command.hdrToneMappedToSdr,
                             )
                         )
                     }
-                    postMessage("已导出到 ${command.displayPath}")
+                    val hdrNote = when {
+                        command.hdrPreserved -> "（HDR 已保留）"
+                        command.hdrToneMappedToSdr -> "（HDR 已转为 SDR）"
+                        else -> ""
+                    }
+                    postMessage("已导出到 ${command.displayPath}$hdrNote")
                 }
 
                 is EditorCommand.ExportFailed -> {
@@ -371,6 +390,8 @@ class VideoEditor(
                                 EditorCommand.ExportSucceeded(
                                     event.uri,
                                     event.displayPath,
+                                    event.hdrPreserved,
+                                    event.hdrToneMappedToSdr,
                                 )
                             )
                         }
@@ -475,6 +496,10 @@ class VideoEditor(
 
             is PreviewEvent.Ended -> {
                 dispatch(EditorCommand.PlaybackEnded(true))
+            }
+
+            is PreviewEvent.HdrPreviewMode -> {
+                dispatch(EditorCommand.PreviewHdrChanged(event.enabled, event.reason))
             }
 
             is PreviewEvent.Error -> {

@@ -1,63 +1,59 @@
-# VideoEditor SDK 化单视频编辑（clip）
+# VideoEditor SDK：HLG HDR 导入 / 预览 / 导出
 
-> 分支：`video+clip`  
-> 工程形态：app + video-editor-sdk；命令驱动 MVI
+> 分支：`video+hdr`（从 `video+clip` 拉出）  
+> 工程形态：app + video-editor-sdk；命令驱动 MVI；纯应用层 OpenGL ES，无 native SO
 
-把预览、时间轴裁剪、静音、导出收拢为同步命令驱动的 VideoEditor SDK，App 只发命令、收状态。
+在原有 `video+clip` 的预览、时间轴裁剪、静音、导出能力上，只增加 HDR 支持：
+**HLG 10bit HEVC 视频导入、预览、导出后仍然是 HLG 10bit**。
 
-## 1. 工程结构
+## 1. 范围
+
+| 做 | 不做 |
+|---|---|
+| HDR 识别（SDR / HLG / HDR10 / DV） | 画幅裁剪 |
+| 10bit EGL + BT.2020/HLG 预览直通 | 旋转 / 镜像 |
+| HEVC Main10 + HLG 导出 | 滤镜 / 调节 |
+| 不支持时自动回退 SDR | HDR10 静态元数据 / Dolby Vision |
+
+## 2. 工程结构
 
 ```text
-VideoPreview
-├── app
-│   ├── MainActivity.kt
-│   ├── PreviewActivity.kt
-│   └── ui/ThumbnailTrackView.kt
-└── video-editor-sdk/src/main/java/com/videopreview/sdk
-    ├── core    # EditorState / EditorCommand / TimeRange
-    ├── editor  # VideoEditor
-    ├── importing
-    ├── preview
-    └── exporting
+app/
+├── MainActivity.kt          # 选择视频 / 自动化入口
+└── PreviewActivity.kt       # 预览 + 导出 + HDR 信息
+video-editor-sdk/
+├── core/                    # EditorState / EditorCommand / HdrInfo
+├── editor/VideoEditor.kt    # MVI 门面
+├── preview/                 # EglCore / TextureRenderer / PreviewPipeline / VideoDecoder
+├── exporting/               # HdrCodecSupport / VideoExporter / engines
+└── hdr/                     # HLG 色彩数学参考实现
 ```
 
-## 2. 业务流程图
+## 3. 核心能力
 
-```mermaid
-flowchart LR
-    A[Activity 命令] --> B[VideoEditor]
-    B --> C[EditorState]
-    C --> A
-    B --> D[PreviewEngine]
-    B --> E[ExportEngine]
-    D --> F[SurfaceView]
-    E --> G[MP4/MediaStore]
-```
-
-## 3. 核心模块
-
-| 模块 | 职责 |
+| 能力 | 实现 |
 |---|---|
-| VideoEditor | 同步命令门面 |
-| EditorState | MVI 状态快照 |
-| PreviewEngine | 预览解码/渲染 |
-| ExportEngine | 时间轴裁剪导出 |
+| 导入探测 | MediaFormat 颜色键 → `HdrInfo` |
+| HDR 预览 | 10bit EGL + `EGL_EXT_gl_colorspace_bt2020_hlg` + HLG 直通 |
+| HDR 导出 | 10bit EGL + HEVC Main10 + `colr nclx(9,18,9)` |
+| 回退 | 不满足条件时 tone map SDR，标记 `hdrToneMappedToSdr` |
 
-## 4. 输入输出
-
-| 阶段 | 输入 | 输出 |
-|---|---|---|
-| 导入 | 视频 URI | MediaSource |
-| 编辑 | 播放/Seek/Trim 命令 | EditorState |
-| 导出 | TimeRange | MP4/URI |
-
-## 5. 构建与运行
+## 4. 构建与验证
 
 ```powershell
-cd E:\VideoPreview
+cd E:\VideoPreview-hdr
 .\gradlew.bat :app:assembleDebug :video-editor-sdk:testDebugUnitTest --console=plain
 ```
 
-## 6. 边界
+真机自动化：
 
-单视频；不含自由裁剪框、图片合成、旋转镜像。
+```powershell
+adb shell am start -n com.videopreview/.MainActivity `
+  --es extra_video_uri "content://media/external/video/media/<id>" `
+  --ez extra_auto_export true
+```
+
+## 5. 文档
+
+- [docs/HDR_SUPPORT.md](docs/HDR_SUPPORT.md)
+- [docs/CSDN_Android_HDR_Preview_Import_Export.md](docs/CSDN_Android_HDR_Preview_Import_Export.md)

@@ -70,6 +70,10 @@ class DefaultPreviewEngine(
             override fun onPipelineError(message: String) {
                 mutableEvents.tryEmit(PreviewEvent.Error(message))
             }
+
+            override fun onHdrPreviewMode(enabled: Boolean, reason: String) {
+                mutableEvents.tryEmit(PreviewEvent.HdrPreviewMode(enabled, reason))
+            }
         }
     }
 
@@ -133,6 +137,7 @@ class DefaultPreviewEngine(
                     sampleRate = audio?.sampleRate ?: 0,
                     channelCount = audio?.channelCount ?: 0,
                     audioDecoderName = audio?.decoderName.orEmpty(),
+                    hdr = video.hdr,
                 )
             )
         )

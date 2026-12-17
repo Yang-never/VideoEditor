@@ -24,6 +24,8 @@ data class VideoInfo(
     val decoderName: String,
     /** 视频轨在 extractor 里的索引，调试用 */
     val trackIndex: Int,
+    /** HDR 静态信息；SDR 时为默认值。 */
+    val hdr: HdrInfo = HdrInfo(),
 ) {
     /** 旋转 90/270 时宽高互换，UI 上显示“显示尺寸”时用它 */
     val displayWidth: Int get() = if (rotationDegrees % 180 == 0) width else height

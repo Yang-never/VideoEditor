@@ -25,14 +25,26 @@ import android.view.Surface
  * 线程约束：
  * EGLContext 和创建它的线程绑定。本类的所有方法都必须在渲染线程调用。
  */
-class EglCore {
+class EglCore(private val preferTenBit: Boolean = false) {
 
     companion object {
         private const val TAG = "EglCore"
 
         /** EGL_KHR_create_context 定义的 ES3 位，EGL14 常量表里没有，必须手写 */
         private const val EGL_OPENGL_ES3_BIT_KHR = 0x40
+
+        /** EGL_KHR_gl_colorspace / EGL_EXT_gl_colorspace_bt2020_hlg 的 token */
+        private const val EGL_GL_COLORSPACE_KHR = 0x309D
+        private const val EGL_GL_COLORSPACE_BT2020_HLG_EXT = 0x3540
     }
+
+    /** 当前 config 是否 10bit；HDR 导出必须为 true 才写 HLG。 */
+    var isTenBit: Boolean = false
+        private set
+
+    /** 当前 EGL display 是否支持 BT.2020 HLG 窗口色彩空间。 */
+    var supportsBt2020Hlg: Boolean = false
+        private set
 
     private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var eglConfig: EGLConfig? = null
@@ -50,31 +62,17 @@ class EglCore {
         }
         EGL14.eglBindAPI(EGL14.EGL_OPENGL_ES_API)
 
-        val configAttributes = intArrayOf(
-            EGL14.EGL_RED_SIZE, 8,
-            EGL14.EGL_GREEN_SIZE, 8,
-            EGL14.EGL_BLUE_SIZE, 8,
-            EGL14.EGL_ALPHA_SIZE, 8,
-            EGL14.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
-            // 同一个 config 既要能建窗口面，也要能建 1×1 pbuffer
-            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
-            EGL14.EGL_NONE
-        )
-        val configs = arrayOfNulls<EGLConfig>(1)
-        val configCount = IntArray(1)
-        val configChosen = EGL14.eglChooseConfig(
-            eglDisplay,
-            configAttributes,
-            0,
-            configs,
-            0,
-            configs.size,
-            configCount,
-            0
-        )
-        check(configChosen && configCount[0] > 0) { "eglChooseConfig 失败" }
-        val config = configs[0] ?: error("eglChooseConfig 没有返回可用配置")
+        val extensions = EGL14.eglQueryString(eglDisplay, EGL14.EGL_EXTENSIONS).orEmpty()
+        supportsBt2020Hlg = extensions.contains("EGL_EXT_gl_colorspace_bt2020_hlg")
+        Log.i(TAG, "EGL 扩展：bt2020_hlg=$supportsBt2020Hlg")
+
+        val config = chooseConfig(preferTenBit) ?: chooseConfig(false)
+            ?: error("eglChooseConfig 没有可用配置")
         eglConfig = config
+
+        isTenBit = configColorBits(config, EGL14.EGL_RED_SIZE) >= 10 &&
+            configColorBits(config, EGL14.EGL_GREEN_SIZE) >= 10 &&
+            configColorBits(config, EGL14.EGL_BLUE_SIZE) >= 10
 
         val contextAttributes = intArrayOf(
             EGL14.EGL_CONTEXT_CLIENT_VERSION, 3,
@@ -104,7 +102,53 @@ class EglCore {
             "eglCreatePbufferSurface 失败"
         }
 
-        Log.i(TAG, "EGL 初始化完成：ES3，config=$config")
+        Log.i(
+            TAG,
+            "EGL 初始化完成：ES3，10bit=$isTenBit，config=$config，" +
+                "RGBA=${configColorBits(config, EGL14.EGL_RED_SIZE)}/" +
+                "${configColorBits(config, EGL14.EGL_GREEN_SIZE)}/" +
+                "${configColorBits(config, EGL14.EGL_BLUE_SIZE)}/" +
+                "${configColorBits(config, EGL14.EGL_ALPHA_SIZE)}"
+        )
+    }
+
+    private fun chooseConfig(tenBit: Boolean): EGLConfig? {
+        val colorBits = if (tenBit) intArrayOf(10, 10, 10, 2) else intArrayOf(8, 8, 8, 8)
+        val configAttributes = intArrayOf(
+            EGL14.EGL_RED_SIZE, colorBits[0],
+            EGL14.EGL_GREEN_SIZE, colorBits[1],
+            EGL14.EGL_BLUE_SIZE, colorBits[2],
+            EGL14.EGL_ALPHA_SIZE, colorBits[3],
+            EGL14.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
+            // 同一个 config 既要能建窗口面，也要能建 1×1 pbuffer
+            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
+            EGL14.EGL_NONE
+        )
+        val configs = arrayOfNulls<EGLConfig>(1)
+        val configCount = IntArray(1)
+        val chosen = EGL14.eglChooseConfig(
+            eglDisplay,
+            configAttributes,
+            0,
+            configs,
+            0,
+            configs.size,
+            configCount,
+            0
+        )
+        if (!chosen || configCount[0] <= 0) {
+            return null
+        }
+        return configs[0]
+    }
+
+    private fun configColorBits(config: EGLConfig, attribute: Int): Int {
+        val value = IntArray(1)
+        return if (EGL14.eglGetConfigAttrib(eglDisplay, config, attribute, value, 0)) {
+            value[0]
+        } else {
+            0
+        }
     }
 
     /** 把唯一的 EGLContext 绑定到当前线程，并指定绘制/读取目标。 */
@@ -129,19 +173,36 @@ class EglCore {
     }
 
     /** 把 SurfaceView 的 Surface 包装成窗口 EGLSurface。 */
-    fun createWindowSurface(androidSurface: Surface): EGLSurface {
+    fun createWindowSurface(androidSurface: Surface): EGLSurface =
+        createWindowSurface(androidSurface, bt2020Hlg = false)
+
+    /**
+     * @param bt2020Hlg true 时给窗口面声明 BT.2020 + HLG 色彩空间；
+     *        仅在 EGL 扩展支持时生效，否则退回普通 SDR 窗口面。
+     */
+    fun createWindowSurface(androidSurface: Surface, bt2020Hlg: Boolean): EGLSurface {
         val config = eglConfig ?: error("EGLConfig 已释放")
+        val attributes = if (bt2020Hlg && supportsBt2020Hlg) {
+            intArrayOf(
+                EGL_GL_COLORSPACE_KHR,
+                EGL_GL_COLORSPACE_BT2020_HLG_EXT,
+                EGL14.EGL_NONE,
+            )
+        } else {
+            intArrayOf(EGL14.EGL_NONE)
+        }
         val eglSurface = EGL14.eglCreateWindowSurface(
             eglDisplay,
             config,
             androidSurface,
-            intArrayOf(EGL14.EGL_NONE),
+            attributes,
             0
         )
         if (eglSurface == null || eglSurface == EGL14.EGL_NO_SURFACE) {
             val eglError = EGL14.eglGetError()
             throw RuntimeException(
-                "eglCreateWindowSurface 失败，eglError=0x${Integer.toHexString(eglError)}"
+                "eglCreateWindowSurface 失败，bt2020Hlg=$bt2020Hlg，" +
+                    "eglError=0x${Integer.toHexString(eglError)}"
             )
         }
         return eglSurface

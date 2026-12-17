@@ -55,6 +55,26 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(R.layout.activity_main)
 
+        // 自动化/调试入口：带 extra_video_uri 启动时直接转发到预览页
+        val forwardedUri = intent.getStringExtra(PreviewActivity.EXTRA_VIDEO_URI)
+        if (!forwardedUri.isNullOrEmpty()) {
+            startActivity(
+                Intent(this, PreviewActivity::class.java).apply {
+                    putExtra(PreviewActivity.EXTRA_VIDEO_URI, forwardedUri)
+                    putExtra(
+                        PreviewActivity.EXTRA_VIDEO_NAME,
+                        intent.getStringExtra(PreviewActivity.EXTRA_VIDEO_NAME).orEmpty(),
+                    )
+                    putExtra(
+                        PreviewActivity.EXTRA_AUTO_EXPORT,
+                        intent.getBooleanExtra(PreviewActivity.EXTRA_AUTO_EXPORT, false),
+                    )
+                }
+            )
+            finish()
+            return
+        }
+
         findViewById<Button>(R.id.btnPickVideo).setOnClickListener {
             // VideoOnly：Photo Picker 只展示视频，避免用户选到图片
             pickVideoLauncher.launch(

@@ -11,6 +11,12 @@ data class PlaybackState(
     val isEnded: Boolean = false,
 )
 
+/** 预览 HDR 模式；reason 用于界面提示。 */
+data class PreviewHdrState(
+    val enabled: Boolean = false,
+    val reason: String = "",
+)
+
 /** 导出状态机。 */
 sealed interface ExportState {
     data object Idle : ExportState
@@ -19,6 +25,10 @@ sealed interface ExportState {
     data class Success(
         val uri: Uri,
         val displayPath: String,
+        /** 导出结果是否仍是 HDR（HLG）。 */
+        val hdrPreserved: Boolean = false,
+        /** 是否因为设备能力/用户选择降成了 SDR。 */
+        val hdrToneMappedToSdr: Boolean = false,
     ) : ExportState
     data class Failed(val message: String) : ExportState
 }
@@ -34,6 +44,8 @@ data class EditorState(
     val metadata: MediaMetadata? = null,
     val playback: PlaybackState = PlaybackState(),
     val trim: TimeRange = TimeRange.Full,
+    /** 当前预览是否 HDR 直通。 */
+    val previewHdr: PreviewHdrState = PreviewHdrState(),
     val export: ExportState = ExportState.Idle,
     val error: String? = null,
 ) {

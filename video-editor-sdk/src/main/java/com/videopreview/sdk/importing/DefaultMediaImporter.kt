@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import com.videopreview.sdk.core.HdrInfo
 import com.videopreview.sdk.core.MediaMetadata
 import com.videopreview.sdk.core.MediaSource
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +54,12 @@ class DefaultMediaImporter(
                     sampleRate = audio?.getIntSafe(MediaFormat.KEY_SAMPLE_RATE) ?: 0,
                     channelCount = audio?.getIntSafe(MediaFormat.KEY_CHANNEL_COUNT) ?: 0,
                     audioDecoderName = audio?.let { findDecoderName(it, audioMime) }.orEmpty(),
+                    hdr = HdrInfo.fromFormat(
+                        video,
+                        videoMime,
+                        video.getIntSafe(MediaFormat.KEY_WIDTH),
+                        video.getIntSafe(MediaFormat.KEY_HEIGHT),
+                    ),
                 )
             )
         } finally {

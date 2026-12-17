@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import android.view.Surface
+import com.videopreview.sdk.core.HdrInfo
 import com.videopreview.sdk.core.PlaybackClock
 import com.videopreview.sdk.core.VideoInfo
 import kotlin.math.abs
@@ -163,10 +164,12 @@ class VideoDecoder(
         val videoHeight = format.getIntOrZero(MediaFormat.KEY_HEIGHT)
         val durationUs = format.getLongOrZero(MediaFormat.KEY_DURATION)
         val rotationDegrees = readRotation(format)
+        val hdrInfo = HdrInfo.fromFormat(format, mimeType, videoWidth, videoHeight)
         Log.i(
             TAG,
             "视频轨：index=$videoTrackIndex, mime=$mimeType, " +
-                "尺寸=${videoWidth}x$videoHeight, rotation=$rotationDegrees, durationUs=$durationUs"
+                "尺寸=${videoWidth}x$videoHeight, rotation=$rotationDegrees, durationUs=$durationUs, " +
+                "hdr=${hdrInfo.label}, bitDepth=${hdrInfo.bitDepth}"
         )
 
         val candidateNames = findDecoderCandidates(format, mimeType)
@@ -212,6 +215,7 @@ class VideoDecoder(
             durationUs = durationUs,
             decoderName = usedDecoderName ?: "unknown",
             trackIndex = videoTrackIndex,
+            hdr = hdrInfo,
         )
         videoInfo = info
         Log.i(TAG, "prepare 完成：$info")

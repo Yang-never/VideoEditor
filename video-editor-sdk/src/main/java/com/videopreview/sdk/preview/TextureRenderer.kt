@@ -5,79 +5,112 @@ import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES30
 import android.util.Log
+import android.util.Size
 import android.view.Surface
+import com.videopreview.sdk.core.HdrInfo
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * 把解码器输出的一帧画到 SurfaceView 上。
+ * 把解码器输出画到窗口 / 编码器输入面。
  *
- * 这条链是：
- *   MediaCodec → Surface ① → SurfaceTexture → OES 纹理 → GL 四边形 → Surface ②
+ * 只做 HDR 相关的最小渲染：
+ *  - SDR 源：直接输出；
+ *  - HLG 源、导出模式：HLG 直通，不 tone map；
+ *  - HLG 源、预览且设备不支持 HDR：HLG→SDR tone map。
  *
- * 显示策略只有一种：
- * - 始终保持视频原始宽高比；
- * - 完整显示，不裁剪；
- * - 居中，四周留黑边；
- * - 不拉伸。
- *
- * 具体做法：
- * - 四边形永远是整个 NDC（-1..1）；
- * - 顶点数据放 VBO，顶点属性状态由 VAO 记录，每帧只 bind VAO + draw；
- * - 用 glViewport 把绘制区域限制成一个“按视频比例算出来的居中矩形”；
- * - 先清黑整个窗口，再在矩形里画，所以黑边自然出现。
- *
- * 线程约束：
- * 所有方法都必须由持有 EGLContext 的渲染线程调用。
+ * 容器旋转在采样阶段处理；部分设备的 SurfaceTexture 矩阵已带旋转，
+ * 这里从矩阵反推并扣掉，避免转两次。
  */
 class TextureRenderer(private val eglCore: EglCore) {
+
+    enum class Mode {
+        SDR,
+        HLG_PASSTHROUGH,
+        HLG_TO_SDR,
+    }
 
     companion object {
         private const val TAG = "TextureRenderer"
 
-        /** 每个顶点 2 个位置 + 2 个纹理坐标 */
         private const val VERTEX_COMPONENTS = 4
         private const val VERTEX_STRIDE_BYTES = VERTEX_COMPONENTS * 4
         private const val VERTEX_COUNT = 4
 
         private const val VERTEX_SHADER = """#version 300 es
-            uniform mat4 uTextureMatrix;
-            uniform int uRotation;
             layout(location = 0) in vec4 aPosition;
             layout(location = 1) in vec4 aTextureCoordinate;
-            out vec2 vTextureCoordinate;
+            out vec2 vUv;
 
             void main() {
                 gl_Position = aPosition;
-
-                vec2 uv = (uTextureMatrix * aTextureCoordinate).xy;
-                if (uRotation == 1) {
-                    uv = vec2(uv.y, 1.0 - uv.x);
-                } else if (uRotation == 2) {
-                    uv = vec2(1.0 - uv.x, 1.0 - uv.y);
-                } else if (uRotation == 3) {
-                    uv = vec2(1.0 - uv.y, uv.x);
-                }
-                vTextureCoordinate = uv;
+                vUv = aTextureCoordinate.xy;
             }
         """
 
         private const val FRAGMENT_SHADER = """#version 300 es
             #extension GL_OES_EGL_image_external_essl3 : require
-            precision mediump float;
-            in vec2 vTextureCoordinate;
-            uniform samplerExternalOES sTexture;
+            precision highp float;
+
+            in vec2 vUv;
             out vec4 fragColor;
 
+            uniform samplerExternalOES sTexture;
+            uniform mat4 uTextureMatrix;
+            uniform int uRotation;
+            uniform int uMode;
+
+            const vec3 LUMA_2020 = vec3(0.2627, 0.6780, 0.0593);
+            const float HLG_A = 0.17883277;
+            const float HLG_B = 0.28466892;
+            const float HLG_C = 0.55991073;
+
+            vec3 hlgInvOetf(vec3 v) {
+                v = clamp(v, 0.0, 1.0);
+                vec3 low = v * v / 3.0;
+                vec3 high = (exp((v - HLG_C) / HLG_A) + HLG_B) / 12.0;
+                return mix(low, high, step(vec3(0.5), v));
+            }
+
+            vec3 hlgToDisplay(vec3 lin) {
+                float y = dot(lin, LUMA_2020);
+                vec3 disp = lin * pow(max(y, 1e-4), 0.2);
+                const mat3 BT2020_TO_709 = mat3(
+                    1.6605, -0.1246, -0.0182,
+                   -0.5876,  1.1329, -0.1006,
+                   -0.0728, -0.0083,  1.1187
+                );
+                vec3 c = clamp(BT2020_TO_709 * disp, 0.0, 1.0);
+                return pow(c, vec3(1.0 / 2.2));
+            }
+
             void main() {
-                fragColor = texture(sTexture, vTextureCoordinate);
+                vec2 d = vUv;
+                vec2 s;
+                if (uRotation == 1) {
+                    s = vec2(1.0 - d.y, d.x);
+                } else if (uRotation == 2) {
+                    s = vec2(1.0 - d.x, 1.0 - d.y);
+                } else if (uRotation == 3) {
+                    s = vec2(d.y, 1.0 - d.x);
+                } else {
+                    s = d;
+                }
+
+                vec2 tex = (uTextureMatrix * vec4(s, 0.0, 1.0)).xy;
+                vec3 rgb = texture(sTexture, tex).rgb;
+
+                if (uMode == 2) {
+                    fragColor = vec4(hlgToDisplay(hlgInvOetf(rgb)), 1.0);
+                } else {
+                    fragColor = vec4(rgb, 1.0);
+                }
             }
         """
 
-        /** 位置（NDC）+ 纹理坐标，TRIANGLE_STRIP 的 4 个顶点 */
         private val QUAD_VERTICES = floatArrayOf(
             -1.0f, -1.0f, 0.0f, 0.0f,
             1.0f, -1.0f, 1.0f, 0.0f,
@@ -93,12 +126,12 @@ class TextureRenderer(private val eglCore: EglCore) {
 
     private var textureMatrixLocation = -1
     private var rotationLocation = -1
+    private var modeLocation = -1
     private var textureLocation = -1
 
     var surfaceTexture: SurfaceTexture? = null
         private set
 
-    /** 给 MediaCodec 的写入端，也就是 Surface ① */
     var inputSurface: Surface? = null
         private set
 
@@ -106,14 +139,13 @@ class TextureRenderer(private val eglCore: EglCore) {
 
     private var videoWidth = 0
     private var videoHeight = 0
-    private var rotationSteps = 0
-    private var textureMatrixHasRotation = false
+    private var sourceRotationSteps = 0
+    private var matrixRotationSteps = 0
+    private var mode = Mode.SDR
+    private var hdrInfo = HdrInfo()
 
-    /** 只用于日志，避免每帧刷屏 */
     private var lastSurfaceWidth = 0
     private var lastSurfaceHeight = 0
-    private var lastDrawWidth = 0
-    private var lastDrawHeight = 0
 
     init {
         uploadQuad()
@@ -125,13 +157,9 @@ class TextureRenderer(private val eglCore: EglCore) {
         this.surfaceTexture = surfaceTexture
         inputSurface = Surface(surfaceTexture)
 
-        Log.i(
-            TAG,
-            "渲染器初始化完成：program=$program, vao=$vertexArrayId, vbo=$vertexBufferId, texture=$textureId"
-        )
+        Log.i(TAG, "渲染器初始化完成：program=$program, vao=$vertexArrayId, vbo=$vertexBufferId, texture=$textureId")
     }
 
-    /** 视频编码宽高（未旋转）。真正显示时会按 rotation 交换。 */
     fun setVideoSize(width: Int, height: Int) {
         if (width == videoWidth && height == videoHeight) {
             return
@@ -144,43 +172,59 @@ class TextureRenderer(private val eglCore: EglCore) {
         Log.i(TAG, "视频尺寸：${width}x$height")
     }
 
-    /** 容器里的旋转角，只取 0/90/180/270。 */
     fun setRotation(degrees: Int) {
-        val steps = ((degrees / 90) % 4 + 4) % 4
-        if (steps == rotationSteps) {
+        val normalized = ((degrees % 360) + 360) % 360
+        val steps = normalized / 90
+        if (steps == sourceRotationSteps) {
             return
         }
-        rotationSteps = steps
-        Log.i(TAG, "视频旋转：${steps * 90}°")
+        sourceRotationSteps = steps
+        Log.i(TAG, "容器旋转：${steps * 90}°")
     }
 
-    /**
-     * 画一帧到窗口面。
-     *
-     * 顺序不能换：
-     * makeCurrent → updateTexImage → getTransformMatrix
-     * → 清黑 → 算居中视口 → 画四边形 → 时间戳 → swap
-     */
+    fun setHdrInfo(info: HdrInfo) {
+        hdrInfo = info
+        Log.i(TAG, "HDR 信息：type=${info.label}, bitDepth=${info.bitDepth}")
+    }
+
+    fun setMode(mode: Mode) {
+        this.mode = mode
+        Log.i(TAG, "渲染模式：$mode")
+    }
+
+    /** 显示方向尺寸（容器旋转后）。 */
+    fun outputSize(): Size {
+        val rotated = sourceRotationSteps % 2 == 1
+        val width = if (rotated) videoHeight else videoWidth
+        val height = if (rotated) videoWidth else videoHeight
+        return Size(width, height)
+    }
+
     fun drawFrame(windowSurface: EGLSurface) {
         drawFrame(windowSurface, null)
     }
 
     fun drawFrame(windowSurface: EGLSurface, presentationTimeNs: Long?) {
-        renderFrame(windowSurface, updateTexture = true, presentationTimeNs)
+        renderFrame(windowSurface, updateTexture = true, presentationTimeNs, scaleToFit = true)
     }
 
-    /**
-     * 重新画最后一帧纹理，不调用 updateTexImage。
-     * 用于 App 从后台回来、SurfaceView 的缓冲被系统清空时恢复画面。
-     */
+    fun drawFrame(
+        windowSurface: EGLSurface,
+        presentationTimeNs: Long?,
+        scaleToFit: Boolean,
+    ) {
+        renderFrame(windowSurface, updateTexture = true, presentationTimeNs, scaleToFit)
+    }
+
     fun redrawLastFrame(windowSurface: EGLSurface) {
-        renderFrame(windowSurface, updateTexture = false, presentationTimeNs = null)
+        renderFrame(windowSurface, updateTexture = false, presentationTimeNs = null, scaleToFit = true)
     }
 
     private fun renderFrame(
         windowSurface: EGLSurface,
         updateTexture: Boolean,
         presentationTimeNs: Long?,
+        scaleToFit: Boolean,
     ) {
         val surfaceTexture = surfaceTexture ?: return
 
@@ -188,13 +232,7 @@ class TextureRenderer(private val eglCore: EglCore) {
         if (updateTexture) {
             surfaceTexture.updateTexImage()
             surfaceTexture.getTransformMatrix(textureMatrix)
-
-            // 有些设备会把容器旋转写进 buffer transform，矩阵里已经带了旋转。
-            // m[1] / m[4] 是 90/270 的 sin 分量；m[0] < 0 用来覆盖 180。
-            textureMatrixHasRotation =
-                abs(textureMatrix[1]) > 0.1f ||
-                    abs(textureMatrix[4]) > 0.1f ||
-                    textureMatrix[0] < -0.1f
+            matrixRotationSteps = rotationFromTextureMatrix()
         }
 
         val surfaceWidth = eglCore.querySurfaceWidth(windowSurface)
@@ -202,41 +240,28 @@ class TextureRenderer(private val eglCore: EglCore) {
         if (surfaceWidth <= 0 || surfaceHeight <= 0) {
             return
         }
-
         if (surfaceWidth != lastSurfaceWidth || surfaceHeight != lastSurfaceHeight) {
             lastSurfaceWidth = surfaceWidth
             lastSurfaceHeight = surfaceHeight
-            Log.i(TAG, "窗口尺寸：${surfaceWidth}x$surfaceHeight")
+            Log.i(TAG, "目标面尺寸：${surfaceWidth}x$surfaceHeight")
         }
 
-        // 先清黑整个窗口，后面没画到的区域就是黑边
         GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
         GLES30.glClearColor(0.0f, 0.0f, 0.0f, 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
 
-        // 按“旋转后的视频宽高”算一个居中的、保持比例的矩形
-        val contentWidth = if (rotationSteps % 2 == 0) videoWidth else videoHeight
-        val contentHeight = if (rotationSteps % 2 == 0) videoHeight else videoWidth
-        if (contentWidth > 0 && contentHeight > 0) {
-            val scale = min(
-                surfaceWidth.toFloat() / contentWidth,
-                surfaceHeight.toFloat() / contentHeight
-            )
-            val drawWidth = (contentWidth * scale).roundToInt().coerceAtLeast(1)
-            val drawHeight = (contentHeight * scale).roundToInt().coerceAtLeast(1)
-            val left = (surfaceWidth - drawWidth) / 2
-            val bottom = (surfaceHeight - drawHeight) / 2
-
-            GLES30.glViewport(left, bottom, drawWidth, drawHeight)
-
-            if (drawWidth != lastDrawWidth || drawHeight != lastDrawHeight) {
-                lastDrawWidth = drawWidth
-                lastDrawHeight = drawHeight
-                Log.i(
-                    TAG,
-                    "显示区域：${drawWidth}x$drawHeight，位置=($left,$bottom)，" +
-                        "视频=${contentWidth}x$contentHeight"
+        val out = outputSize()
+        if (scaleToFit && out.width > 0 && out.height > 0) {
+            if (out.width != surfaceWidth || out.height != surfaceHeight) {
+                val scale = min(
+                    surfaceWidth.toFloat() / out.width,
+                    surfaceHeight.toFloat() / out.height
                 )
+                val drawWidth = (out.width * scale).roundToInt().coerceAtLeast(1)
+                val drawHeight = (out.height * scale).roundToInt().coerceAtLeast(1)
+                val left = (surfaceWidth - drawWidth) / 2
+                val bottom = (surfaceHeight - drawHeight) / 2
+                GLES30.glViewport(left, bottom, drawWidth, drawHeight)
             }
         }
 
@@ -246,10 +271,6 @@ class TextureRenderer(private val eglCore: EglCore) {
         eglCore.swapBuffers()
     }
 
-    /**
-     * 没有窗口时的消费路径：只 updateTexImage，不画。
-     * 不做这一步，Surface ① 的 BufferQueue 会满，解码线程会被卡住。
-     */
     fun consumeFrameOffscreen() {
         val surfaceTexture = surfaceTexture ?: return
         eglCore.makeCurrentOffscreen()
@@ -278,7 +299,6 @@ class TextureRenderer(private val eglCore: EglCore) {
         )
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
 
-        // VAO 记录顶点属性指针和 VBO 绑定；之后每帧只 bind VAO + draw
         val vertexArrayIds = IntArray(1)
         GLES30.glGenVertexArrays(1, vertexArrayIds, 0)
         vertexArrayId = vertexArrayIds[0]
@@ -301,7 +321,6 @@ class TextureRenderer(private val eglCore: EglCore) {
         val program = GLES30.glCreateProgram()
         GLES30.glAttachShader(program, vertexShader)
         GLES30.glAttachShader(program, fragmentShader)
-        // 顶点属性位置由 shader 里的 layout(location = 0/1) 指定
         GLES30.glLinkProgram(program)
 
         val linkStatus = IntArray(1)
@@ -317,6 +336,7 @@ class TextureRenderer(private val eglCore: EglCore) {
 
         textureMatrixLocation = GLES30.glGetUniformLocation(program, "uTextureMatrix")
         rotationLocation = GLES30.glGetUniformLocation(program, "uRotation")
+        modeLocation = GLES30.glGetUniformLocation(program, "uMode")
         textureLocation = GLES30.glGetUniformLocation(program, "sTexture")
         return program
     }
@@ -375,17 +395,32 @@ class TextureRenderer(private val eglCore: EglCore) {
         GLES30.glUniform1i(textureLocation, 0)
 
         GLES30.glUniformMatrix4fv(textureMatrixLocation, 1, false, textureMatrix, 0)
-        val uvRotation = if (textureMatrixHasRotation) 0 else rotationSteps
-        GLES30.glUniform1i(rotationLocation, uvRotation)
 
-        // VAO 里已经记好 VBO 和属性指针，绑定即可画
+        val totalRotation = sourceRotationSteps * 90
+        val shaderRotation = ((totalRotation - matrixRotationSteps * 90) % 360 + 360) % 360 / 90
+        GLES30.glUniform1i(rotationLocation, shaderRotation)
+
+        val modeValue = when (mode) {
+            Mode.SDR -> 0
+            Mode.HLG_PASSTHROUGH -> 1
+            Mode.HLG_TO_SDR -> 2
+        }
+        GLES30.glUniform1i(modeLocation, modeValue)
+
         GLES30.glBindVertexArray(vertexArrayId)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, VERTEX_COUNT)
         GLES30.glBindVertexArray(0)
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, 0)
     }
 
-    /** 由 PreviewPipeline 在“解码器已停”之后调用，且上下文已经 current 在 pbuffer。 */
+    private fun rotationFromTextureMatrix(): Int {
+        val angleDegrees = Math.toDegrees(
+            atan2(textureMatrix[1].toDouble(), textureMatrix[0].toDouble())
+        )
+        val effective = ((-angleDegrees % 360.0) + 360.0) % 360.0
+        return ((effective + 45.0).toInt() / 90) % 4
+    }
+
     fun release() {
         surfaceTexture?.setOnFrameAvailableListener(null)
 

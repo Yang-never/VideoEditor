@@ -34,6 +34,8 @@ data class MediaMetadata(
     val sampleRate: Int = 0,
     val channelCount: Int = 0,
     val audioDecoderName: String = "",
+    /** 动态范围静态信息（HLG / HDR10 / SDR）；导入时探测一次。 */
+    val hdr: HdrInfo = HdrInfo(),
 ) {
     val displayWidth: Int
         get() = if (rotationDegrees % 180 == 0) width else height

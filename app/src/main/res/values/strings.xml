@@ -28,6 +28,10 @@
 
     <!-- 顶部信息条：MIME / 尺寸 / 旋转 / 时长 / 解码器 -->
     <string name="info_format">MIME：%1$s　分辨率：%2$s　旋转：%3$s　时长：%4$s\n解码器：%5$s</string>
+    <string name="info_hdr">动态范围：%1$s（%2$dbit）</string>
+    <string name="info_preview_hdr">预览：HDR 直通（%1$s）</string>
+    <string name="info_preview_sdr">预览：SDR（%1$s）</string>
+    <string name="info_preview_detecting">预览：检测 HDR 能力…</string>
     <string name="info_rotation_degrees">%1$d°</string>
     <string name="info_size">%1$d×%2$d</string>
     <string name="info_duration_unknown">未知</string>
