@@ -135,11 +135,19 @@ class PreviewPipeline(
         }
     }
 
-    /** 调节参数；渲染线程应用。 */
+    /** 调节参数；渲染线程应用，并重画最后一帧，暂停时也能看到效果。 */
     fun setAdjustState(state: AdjustState) {
         adjustState = state
         renderHandler.post {
             textureRenderer?.setAdjustState(state)
+            val surface = windowSurface
+            val eglSurface = windowEglSurface
+            if (surface != null &&
+                surface.isValid &&
+                eglSurface != EGL14.EGL_NO_SURFACE
+            ) {
+                runCatching { textureRenderer?.redrawLastFrame(eglSurface) }
+            }
         }
     }
 

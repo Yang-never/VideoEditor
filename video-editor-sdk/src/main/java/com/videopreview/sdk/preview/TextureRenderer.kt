@@ -144,14 +144,13 @@ class TextureRenderer(private val eglCore: EglCore) {
             }
 
             vec3 applyTone(vec3 c) {
-                c *= exp2(uExposure);
-                c += uBrightness * 0.08;
+                c *= exp2(uExposure + uBrightness * 0.5);
                 c = (c - 0.18) * (1.0 + uContrast) + 0.18;
 
                 float y = dot(c, LUMA_2020);
-                c += uShadows * (1.0 - smoothstep(0.0, 0.5, y)) * 0.15;
-                c -= uHighlights * smoothstep(0.5, 1.0, y) * 0.15;
-                c += uBlacks * 0.05;
+                c *= 1.0 + uShadows * (1.0 - smoothstep(0.0, 0.5, y)) * 0.5;
+                c *= 1.0 - uHighlights * smoothstep(0.5, 1.0, y) * 0.5;
+                c *= 1.0 + uBlacks * 0.3;
                 c = max(c, 0.0);
 
                 y = dot(c, LUMA_2020);
@@ -314,7 +313,10 @@ class TextureRenderer(private val eglCore: EglCore) {
         adjustUniforms = adjustChain.uniforms(state)
         Log.i(
             TAG,
-            "调节参数：active=${adjustChain.activeEffectIds(state)}，hasAdjust=${adjustUniforms.hasAdjustment}"
+            "调节参数：active=${adjustChain.activeEffectIds(state)}，hasAdjust=${adjustUniforms.hasAdjustment}，" +
+                "exp=${adjustUniforms.exposure}, bright=${adjustUniforms.brightness}, " +
+                "contrast=${adjustUniforms.contrast}, shadow=${adjustUniforms.shadows}, " +
+                "black=${adjustUniforms.blacks}, sat=${adjustUniforms.saturation}"
         )
     }
 

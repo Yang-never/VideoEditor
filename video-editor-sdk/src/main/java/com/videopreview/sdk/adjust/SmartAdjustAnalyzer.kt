@@ -87,29 +87,29 @@ class SmartAdjustAnalyzer(private val context: Context) {
         val p95 = percentile(histogram, 0.95)
         val dynamicRange = p95 - p05
 
-        val brightness = ((0.5 - meanLuma) * 1.2).toFloat().coerceIn(-0.35f, 0.35f)
+        val brightness = ((0.5 - meanLuma) * 0.6).toFloat().coerceIn(-0.15f, 0.15f)
         val contrast = when {
-            dynamicRange < 0.45 -> 0.28f
-            dynamicRange > 0.90 -> -0.12f
-            else -> 0.06f
+            dynamicRange < 0.45 -> 0.18f
+            dynamicRange > 0.90 -> -0.08f
+            else -> 0.03f
         }
-        val shadows = if (p05 < 0.08) 0.30f else 0f
-        val highlights = if (p95 > 0.92) -0.25f else 0f
-        val blacks = if (p05 > 0.12) -0.20f else 0f
-        val saturation = ((0.35 - meanSaturation) * 1.5)
+        val shadows = if (p05 < 0.05) 0.12f else 0f
+        val highlights = if (p95 > 0.95) -0.15f else 0f
+        val blacks = if (p05 > 0.18) -0.10f else 0f
+        val saturation = ((0.35 - meanSaturation) * 1.0)
             .toFloat()
-            .coerceIn(-0.30f, 0.35f)
-        val temperature = ((meanBlue - meanRed) * 1.5)
+            .coerceIn(-0.18f, 0.18f)
+        val temperature = ((meanBlue - meanRed) * 1.2)
             .toFloat()
-            .coerceIn(-0.25f, 0.25f)
-        val tint = ((meanGreen - (meanRed + meanBlue) / 2.0) * -1.2)
+            .coerceIn(-0.15f, 0.15f)
+        val tint = ((meanGreen - (meanRed + meanBlue) / 2.0) * -1.0)
             .toFloat()
-            .coerceIn(-0.20f, 0.20f)
+            .coerceIn(-0.12f, 0.12f)
 
         return AdjustState(
             contrast = contrast,
             brightness = brightness,
-            exposure = (brightness * 0.6f).coerceIn(-0.5f, 0.5f),
+            exposure = 0f,
             highlights = highlights,
             shadows = shadows,
             blacks = blacks,
