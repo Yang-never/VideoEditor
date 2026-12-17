@@ -38,22 +38,10 @@ video-editor-sdk/
 | HDR 导出 | 10bit EGL + HEVC Main10 + `colr nclx(9,18,9)` |
 | 回退 | 不满足条件时 tone map SDR，标记 `hdrToneMappedToSdr` |
 
-## 4. 构建与验证
+## 4. 构建
 
 ```powershell
 cd E:\VideoPreview-hdr
 .\gradlew.bat :app:assembleDebug :video-editor-sdk:testDebugUnitTest --console=plain
 ```
 
-真机自动化：
-
-```powershell
-adb shell am start -n com.videopreview/.MainActivity `
-  --es extra_video_uri "content://media/external/video/media/<id>" `
-  --ez extra_auto_export true
-```
-
-## 5. 文档
-
-- [docs/HDR_SUPPORT.md](docs/HDR_SUPPORT.md)
-- [docs/CSDN_Android_HDR_Preview_Import_Export.md](docs/CSDN_Android_HDR_Preview_Import_Export.md)
