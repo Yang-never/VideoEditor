@@ -100,7 +100,19 @@ class PreviewPipeline(
     private var filters = FilterState()
 
     private val lutRepository = LutRepository(appContext)
-    private val lutTexture = LutTexture()
+
+    /**
+     * LUT 双缓冲：上传新滤镜到非活动纹理，上传完成后再切换纹理 ID。
+     * 切换发生在渲染线程的两次 draw 之间，活动纹理不会被重定义，避免黑帧/闪烁。
+     */
+    private val lutTextures = List(2) { LutTexture() }
+    private var activeLutIndex = 0
+
+    private val applyFiltersRunnable = Runnable {
+        if (!isReleased) {
+            applyFiltersNow()
+        }
+    }
 
     private var firstFrameNotified = false
 
@@ -140,14 +152,11 @@ class PreviewPipeline(
         }
     }
 
-    /** 滤镜栈变化：在渲染线程合成 LUT 并上传。 */
+    /** 滤镜变化：合并连续切换，只应用最新状态，避免中间滤镜闪一下。 */
     fun setFilters(filters: FilterState) {
         this.filters = filters
-        renderHandler.post {
-            if (!isReleased) {
-                applyFiltersNow()
-            }
-        }
+        renderHandler.removeCallbacks(applyFiltersRunnable)
+        renderHandler.post(applyFiltersRunnable)
     }
 
     private fun applyFiltersNow() {
@@ -155,11 +164,26 @@ class PreviewPipeline(
         val layer = filters.selected
         if (layer == null) {
             renderer.setLut(0, enabled = false)
+            redrawPreviewFrame()
             return
         }
-        lutTexture.upload(lutRepository.get(layer.id))
-        renderer.setLut(lutTexture.textureId, enabled = true)
-        Log.i(TAG, "滤镜已更新：${layer.id.label}")
+        val next = 1 - activeLutIndex
+        lutTextures[next].upload(lutRepository.get(layer.id))
+        renderer.setLut(lutTextures[next].textureId, enabled = true)
+        activeLutIndex = next
+        redrawPreviewFrame()
+        Log.i(TAG, "滤镜已更新：${layer.id.label}，LUT buffer=$next")
+    }
+
+    /** 暂停/切换滤镜时立刻用新 LUT 重画上一帧，避免等待下一帧造成“旧滤镜闪一下”。 */
+    private fun redrawPreviewFrame() {
+        val surface = windowSurface ?: return
+        val eglSurface = windowEglSurface
+        if (!surface.isValid || eglSurface == EGL14.EGL_NO_SURFACE) {
+            return
+        }
+        runCatching { textureRenderer?.redrawLastFrame(eglSurface) }
+            .onFailure { Log.w(TAG, "滤镜切换后重画失败", it) }
     }
 
     fun seekTo(positionUs: Long) {
@@ -223,7 +247,7 @@ class PreviewPipeline(
 
             textureRenderer?.release()
             textureRenderer = null
-            lutTexture.release()
+            lutTextures.forEach { it.release() }
 
             core?.releaseSurface(windowEglSurface)
             windowEglSurface = EGL14.EGL_NO_SURFACE
