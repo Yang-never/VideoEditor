@@ -238,7 +238,7 @@ class VideoExporter(private val context: Context) {
         var muxer: MediaMuxer? = null
         var renderer: TextureRenderer? = null
         var encoderEglSurface: android.opengl.EGLSurface? = null
-        val lutTextures = mutableListOf<LutTexture>()
+        var lutTexture: LutTexture? = null
 
         try {
             extractor.setDataSource(context, sourceUri, null)
@@ -260,20 +260,13 @@ class VideoExporter(private val context: Context) {
             }
             renderer = videoRenderer
 
-            val filterLayers = filters.layers.take(FilterState.MAX_LAYERS)
-            if (filterLayers.isNotEmpty()) {
-                val repository = LutRepository(context)
-                val textureIds = IntArray(filterLayers.size)
-                val intensities = FloatArray(filterLayers.size)
-                filterLayers.forEachIndexed { index, layer ->
-                    val texture = LutTexture()
-                    texture.upload(repository.get(layer.id))
-                    lutTextures.add(texture)
-                    textureIds[index] = texture.textureId
-                    intensities[index] = layer.intensity
-                }
-                videoRenderer.setLuts(textureIds, intensities, filterLayers.size)
-                Log.i(TAG, "导出滤镜：${filters.summary}")
+            val selectedFilter = filters.selected
+            if (selectedFilter != null) {
+                val texture = LutTexture()
+                texture.upload(LutRepository(context).get(selectedFilter.id))
+                lutTexture = texture
+                videoRenderer.setLut(texture.textureId, enabled = true)
+                Log.i(TAG, "导出滤镜：${selectedFilter.id.label}")
             }
 
             decoder = MediaCodec.createDecoderByType(source.mime).also {
@@ -362,7 +355,7 @@ class VideoExporter(private val context: Context) {
             runCatching { decoder?.stop() }
             runCatching { decoder?.release() }
             runCatching { renderer?.release() }
-            lutTextures.forEach { texture -> runCatching { texture.release() } }
+            lutTexture?.let { texture -> runCatching { texture.release() } }
             encoderEglSurface?.let { surface ->
                 runCatching { eglCore.releaseSurface(surface) }
             }

@@ -1,14 +1,11 @@
 package com.videopreview.sdk.filter
 
-import com.videopreview.sdk.core.FilterLayer
-import com.videopreview.sdk.core.FilterState
-
 /**
- * 纯 Kotlin 的 LUT 组合器。
+ * 纯 Kotlin 的 LUT 采样工具。
  *
  *  - 单测可以注入内存 LUT；
- *  - 预览/导出把“滤镜栈”预合成为一张 LUT，shader 只采样一次；
- *  - 多滤镜叠加 = 按顺序对每个 LUT 求值并按 intensity 混合。
+ *  - 缩略图用三线性采样在 CPU 侧做单滤镜查表；
+ *  - 预览/导出只上传一张 LUT，不做叠加。
  */
 object LutComposer {
 
@@ -26,43 +23,6 @@ object LutComposer {
         }
         return LutData(size, values)
     }
-
-    /**
-     * 把滤镜栈合成为一张 LUT。
-     *
-     * 空栈返回 identity；调用方可用 identity 之外的 isActive 判断是否启用 LUT。
-     */
-    fun compose(layers: List<FilterLayer>, provider: LutProvider): LutData {
-        if (layers.isEmpty()) {
-            return identity()
-        }
-        var current = identity()
-        for (layer in layers) {
-            val lut = provider.get(layer.id)
-            val intensity = layer.intensity.coerceIn(0f, 1f)
-            if (intensity <= 0f) {
-                continue
-            }
-            val size = current.size
-            val out = FloatArray(current.values.size)
-            var index = 0
-            while (index < current.values.size) {
-                val r = current.values[index]
-                val g = current.values[index + 1]
-                val b = current.values[index + 2]
-                val mapped = sample(lut, r, g, b)
-                out[index] = r + (mapped[0] - r) * intensity
-                out[index + 1] = g + (mapped[1] - g) * intensity
-                out[index + 2] = b + (mapped[2] - b) * intensity
-                index += 3
-            }
-            current = LutData(size, out)
-        }
-        return current
-    }
-
-    fun compose(state: FilterState, provider: LutProvider): LutData =
-        compose(state.layers, provider)
 
     /** 三线性采样；输入/输出均为 0..1。 */
     fun sample(lut: LutData, r: Float, g: Float, b: Float): FloatArray {

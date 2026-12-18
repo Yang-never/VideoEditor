@@ -1,9 +1,6 @@
 package com.videopreview.sdk.filter
 
-import com.videopreview.sdk.core.FilterId
-import com.videopreview.sdk.core.FilterLayer
 import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LutComposerTest {
@@ -34,30 +31,5 @@ class LutComposerTest {
     fun invertLutFlipsChannels() {
         val sampled = LutComposer.sample(invertLut(), 0.25f, 0.5f, 0.75f)
         assertArrayEquals(floatArrayOf(0.75f, 0.5f, 0.25f), sampled, 0.02f)
-    }
-
-    @Test
-    fun composeWithHalfIntensityBlends() {
-        val provider = object : LutProvider {
-            override fun get(id: FilterId): LutData = invertLut()
-        }
-        val result = LutComposer.compose(
-            listOf(FilterLayer(FilterId.CINEMATIC, 0.5f)),
-            provider,
-        )
-        val sampled = LutComposer.sample(result, 0.25f, 0.5f, 0.75f)
-        assertArrayEquals(floatArrayOf(0.5f, 0.5f, 0.5f), sampled, 0.02f)
-    }
-
-    @Test
-    fun emptyStackIsIdentity() {
-        val provider = object : LutProvider {
-            override fun get(id: FilterId): LutData = invertLut()
-        }
-        val result = LutComposer.compose(emptyList(), provider)
-        val sampled = LutComposer.sample(result, 0.2f, 0.4f, 0.6f)
-        assertEquals(0.2f, sampled[0], 0.01f)
-        assertEquals(0.4f, sampled[1], 0.01f)
-        assertEquals(0.6f, sampled[2], 0.01f)
     }
 }

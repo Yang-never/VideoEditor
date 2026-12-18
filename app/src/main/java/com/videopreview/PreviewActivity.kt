@@ -250,15 +250,6 @@ class PreviewActivity : AppCompatActivity() {
             item.addView(label)
             item.tag = id
             item.setOnClickListener {
-                val filters = editor?.state?.value?.filters ?: FilterState.Empty
-                if (!filters.contains(id) && filters.layers.size >= FilterState.MAX_LAYERS) {
-                    Toast.makeText(
-                        this@PreviewActivity,
-                        R.string.filter_limit,
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                    return@setOnClickListener
-                }
                 editor?.toggleFilter(id)
             }
             filterStrip.addView(item)
@@ -273,10 +264,9 @@ class PreviewActivity : AppCompatActivity() {
             val frame = item as? android.view.ViewGroup
             val frameView = frame?.getChildAt(0) as? FrameLayout ?: continue
             val badge = frameView.getChildAt(1) as? TextView ?: continue
-            val layerIndex = filters.layers.indexOfFirst { it.id == id }
-            val selected = layerIndex >= 0
+            val selected = filters.contains(id)
             badge.visibility = if (selected) View.VISIBLE else View.GONE
-            badge.text = if (selected) (layerIndex + 1).toString() else ""
+            badge.text = if (selected) "✓" else ""
             frameView.background = GradientDrawable().apply {
                 cornerRadius = dp(6).toFloat()
                 setColor(Color.TRANSPARENT)

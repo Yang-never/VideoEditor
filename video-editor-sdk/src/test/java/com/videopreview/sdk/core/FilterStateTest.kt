@@ -8,23 +8,24 @@ import org.junit.Test
 class FilterStateTest {
 
     @Test
-    fun toggleAddsAndRemoves() {
-        val state = FilterState.Empty
-            .toggle(FilterId.CINEMATIC)
-            .toggle(FilterId.WARM)
-        assertEquals(listOf(FilterId.CINEMATIC, FilterId.WARM), state.layers.map { it.id })
-        assertTrue(state.contains(FilterId.CINEMATIC))
+    fun toggleSelectsAndCancels() {
+        val selected = FilterState.Empty.toggle(FilterId.CINEMATIC)
+        assertTrue(selected.contains(FilterId.CINEMATIC))
+        assertEquals("电影感", selected.summary)
 
-        val removed = state.toggle(FilterId.CINEMATIC)
-        assertEquals(listOf(FilterId.WARM), removed.layers.map { it.id })
-        assertFalse(removed.contains(FilterId.CINEMATIC))
+        val canceled = selected.toggle(FilterId.CINEMATIC)
+        assertFalse(canceled.isActive)
+        assertEquals("", canceled.summary)
     }
 
     @Test
-    fun maxLayersIsFour() {
-        var state = FilterState.Empty
-        FilterState.All.take(5).forEach { state = state.add(it) }
-        assertEquals(FilterState.MAX_LAYERS, state.layers.size)
+    fun selectingAnotherFilterReplacesPrevious() {
+        val state = FilterState.Empty
+            .toggle(FilterId.CINEMATIC)
+            .toggle(FilterId.WARM)
+        assertEquals(FilterId.WARM, state.selected?.id)
+        assertEquals(1, state.layers.size)
+        assertFalse(state.contains(FilterId.CINEMATIC))
     }
 
     @Test
@@ -39,10 +40,14 @@ class FilterStateTest {
     }
 
     @Test
-    fun summaryKeepsOrder() {
-        val state = FilterState.Empty
-            .add(FilterId.CINEMATIC)
-            .add(FilterId.VINTAGE)
-        assertEquals("电影感 + 复古", state.summary)
+    fun onlyOneLayerIsKept() {
+        val state = FilterState(
+            listOf(
+                FilterLayer(FilterId.CINEMATIC),
+                FilterLayer(FilterId.WARM),
+            )
+        ).normalized()
+        assertEquals(1, state.layers.size)
+        assertEquals(FilterId.CINEMATIC, state.selected?.id)
     }
 }

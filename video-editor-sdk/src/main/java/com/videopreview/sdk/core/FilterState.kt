@@ -17,7 +17,7 @@ enum class FilterId(val assetName: String, val label: String) {
     NIGHT("night", "夜色"),
 }
 
-/** 一层滤镜；intensity 0..1，用于叠加时的混合强度。 */
+/** 一层滤镜；intensity 0..1。 */
 data class FilterLayer(
     val id: FilterId,
     val intensity: Float = 1f,
@@ -26,50 +26,49 @@ data class FilterLayer(
 }
 
 /**
- * 滤镜栈（按加入顺序叠加）。
+ * 当前选中的单个滤镜。
  *
+ * 不做叠加：任何时刻最多一个滤镜；再次点击同一个滤镜会取消。
  * 不可变；所有变更返回新实例，便于 MVI 状态比较。
  */
 data class FilterState(
     val layers: List<FilterLayer> = emptyList(),
 ) {
-    val isActive: Boolean get() = layers.isNotEmpty()
+    val selected: FilterLayer? get() = layers.firstOrNull()
+    val isActive: Boolean get() = selected != null
 
     val summary: String
-        get() = layers.joinToString(" + ") { it.id.label }
+        get() = selected?.id?.label.orEmpty()
 
-    fun contains(id: FilterId): Boolean = layers.any { it.id == id }
+    fun contains(id: FilterId): Boolean = selected?.id == id
 
     fun toggle(id: FilterId): FilterState =
-        if (contains(id)) remove(id) else add(id)
+        if (contains(id)) Empty else FilterState(listOf(FilterLayer(id)))
 
-    fun add(id: FilterId): FilterState {
-        if (contains(id) || layers.size >= MAX_LAYERS) {
-            return this
-        }
-        return copy(layers = layers + FilterLayer(id))
-    }
+    fun add(id: FilterId): FilterState =
+        if (contains(id)) this else FilterState(listOf(FilterLayer(id)))
 
     fun remove(id: FilterId): FilterState =
-        copy(layers = layers.filterNot { it.id == id })
+        if (contains(id)) Empty else this
 
     fun setIntensity(id: FilterId, intensity: Float): FilterState =
-        copy(
-            layers = layers.map {
-                if (it.id == id) it.copy(intensity = intensity.coerceIn(0f, 1f)) else it
-            }
-        )
+        if (contains(id)) {
+            copy(
+                layers = listOf(
+                    FilterLayer(id, intensity.coerceIn(0f, 1f))
+                )
+            )
+        } else {
+            this
+        }
 
     fun intensityOf(id: FilterId): Float =
-        layers.firstOrNull { it.id == id }?.intensity ?: 0f
+        if (contains(id)) selected?.intensity ?: 0f else 0f
 
     fun normalized(): FilterState =
-        copy(layers = layers.map { it.normalized() })
+        copy(layers = layers.take(1).map { it.normalized() })
 
     companion object {
-        /** GLSL 固定 4 个 LUT 采样槽；超过 4 层不接收。 */
-        const val MAX_LAYERS = 4
-
         val Empty = FilterState()
 
         val All: List<FilterId> = FilterId.values().toList()

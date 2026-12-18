@@ -45,7 +45,6 @@
     <string name="filter_none">滤镜：无</string>
     <string name="filter_prefix">滤镜：%1$s</string>
     <string name="filter_loading">滤镜加载中…</string>
-    <string name="filter_limit">最多叠加 4 个滤镜</string>
 
     <!-- 错误提示 -->
     <string name="error_prefix">错误：%1$s</string>

@@ -100,7 +100,7 @@ class PreviewPipeline(
     private var filters = FilterState()
 
     private val lutRepository = LutRepository(appContext)
-    private val lutTextures = List(FilterState.MAX_LAYERS) { LutTexture() }
+    private val lutTexture = LutTexture()
 
     private var firstFrameNotified = false
 
@@ -152,20 +152,14 @@ class PreviewPipeline(
 
     private fun applyFiltersNow() {
         val renderer = textureRenderer ?: return
-        val layers = filters.layers.take(FilterState.MAX_LAYERS)
-        if (layers.isEmpty()) {
-            renderer.setLuts(IntArray(0), FloatArray(0), 0)
+        val layer = filters.selected
+        if (layer == null) {
+            renderer.setLut(0, enabled = false)
             return
         }
-        val textures = IntArray(layers.size)
-        val intensities = FloatArray(layers.size)
-        layers.forEachIndexed { index, layer ->
-            lutTextures[index].upload(lutRepository.get(layer.id))
-            textures[index] = lutTextures[index].textureId
-            intensities[index] = layer.intensity
-        }
-        renderer.setLuts(textures, intensities, layers.size)
-        Log.i(TAG, "滤镜 LUT 链已更新：${filters.summary}")
+        lutTexture.upload(lutRepository.get(layer.id))
+        renderer.setLut(lutTexture.textureId, enabled = true)
+        Log.i(TAG, "滤镜已更新：${layer.id.label}")
     }
 
     fun seekTo(positionUs: Long) {
@@ -229,7 +223,7 @@ class PreviewPipeline(
 
             textureRenderer?.release()
             textureRenderer = null
-            lutTextures.forEach { it.release() }
+            lutTexture.release()
 
             core?.releaseSurface(windowEglSurface)
             windowEglSurface = EGL14.EGL_NO_SURFACE
