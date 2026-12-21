@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">视频预览（音画同步+缩略图）</string>
+
+    <!-- 主页 -->
+    <string name="main_title">视频预览（音画同步 + 视频缩略图 + 静音导出）</string>
+    <string name="main_desc">当前分支功能：
+
+✔ 视频预览 + 音画同步
+✔ 缩略图时间轴 / 拖动 Seek
+✔ 时间轴裁剪 / 循环播放 / 静音
+✔ 自由裁剪框 + 四角四边拖动
+✔ 单指平移 / 双指缩放 / 回弹
+✔ 裁剪区域自适应画幅导出
+✔ MP4 写入系统媒体库
+
+水平旋转 90°：当前分支开发中，旋转按钮已开放，仍在校验。</string>
+    <string name="btn_pick_video">选择视频</string>
+
+    <!-- 预览页 -->
+    <string name="preview_preparing">正在准备解码器…</string>
+    <string name="btn_play">播放</string>
+    <string name="btn_pause">暂停</string>
+    <string name="btn_replay">重播</string>
+    <string name="btn_loop_on">循环：开</string>
+    <string name="btn_loop_off">循环：关</string>
+    <string name="btn_mute">静音</string>
+    <string name="btn_unmute">取消静音</string>
+    <string name="btn_export">导出</string>
+    <string name="btn_exporting">导出中…</string>
+    <string name="toast_exporting">正在导出视频…</string>
+    <string name="export_progress_title">导出中</string>
+    <string name="export_progress_preparing">正在准备编码…</string>
+    <string name="export_progress_percent">正在重新编码：%1$d%%</string>
+    <string name="toast_export_success">已导出到 %1$s</string>
+    <string name="toast_export_failed">导出失败：%1$s</string>
+    <string name="toast_no_uri">没有拿到视频 URI，已退出预览</string>
+
+    <!-- 顶部信息条：MIME / 尺寸 / 旋转 / 时长 / 解码器 -->
+    <string name="info_format">MIME：%1$s　分辨率：%2$s　旋转：%3$s　时长：%4$s\n解码器：%5$s</string>
+    <string name="info_rotation_degrees">%1$d°</string>
+    <string name="info_size">%1$d×%2$d</string>
+    <string name="info_duration_unknown">未知</string>
+    <string name="info_name_prefix">文件：%1$s\n</string>
+    <string name="info_audio_format">音频：%1$s　%2$d Hz　%3$d 声道</string>
+    <string name="info_audio_none">音频：无（静音预览）</string>
+    <string name="thumbnail_loading">缩略图加载中…</string>
+
+    <!-- 错误提示 -->
+    <string name="error_prefix">错误：%1$s</string>
+    <string name="btn_rotate">旋转 90°</string>
+    <string name="btn_mirror">水平镜像</string>
+    <string name="btn_crop">应用裁剪</string>
+    <string name="btn_transform_reset">复位</string>
+    <string name="toast_import_failed">\u5bfc\u5165\u5931\u8d25</string>
+</resources>
