@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 预览底色：SurfaceView 未出图前是纯黑，避免白闪 -->
+    <color name="preview_background">#FF000000</color>
+    <color name="info_bar_background">#B3000000</color>
+    <color name="info_bar_text">#FFFFFFFF</color>
+    <color name="error_text">#FFFF6B6B</color>
+</resources>
